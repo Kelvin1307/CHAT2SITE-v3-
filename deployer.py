@@ -1,6 +1,7 @@
 import os
 import re
 import random
+import time
 import hashlib
 from dotenv import load_dotenv
 import requests
@@ -95,6 +96,7 @@ def _create_site(business_name: str | None = None) -> dict:
     normalized_name = _normalize_site_name(business_name or "chat2site")
     last_error = None
     max_attempts = 10
+    backoff_base = 1.5
 
     for attempt in range(max_attempts):
         suffix = _next_site_suffix(normalized_name)
@@ -111,7 +113,12 @@ def _create_site(business_name: str | None = None) -> dict:
             return r.json()
         except requests.HTTPError as exc:
             last_error = exc
-            if r.status_code in {409, 422}:
+            status = r.status_code
+            if status == 429:
+                delay = backoff_base ** attempt
+                time.sleep(min(delay, 10))
+                continue
+            if status in {409, 422}:
                 # Netlify rejected this generated site name; try a different one.
                 continue
             raise
