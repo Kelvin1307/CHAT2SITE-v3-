@@ -1,4 +1,5 @@
 import os
+import uuid
 from dotenv import load_dotenv
 import streamlit as st
 
@@ -6,6 +7,7 @@ import chat2site_core as core
 from combiner import combine_json
 from renderer3 import render_page
 from deployer import deploy_site
+import mdb
 
 load_dotenv()
 
@@ -16,6 +18,12 @@ SYSTEM_START = (
 )
 
 def init_state() -> None:
+    if "session_id" not in st.session_state:
+        st.session_state.session_id = str(uuid.uuid4())
+        mdb.create_session(
+            session_id=st.session_state.session_id,
+            metadata={"status": "started"},
+        )
     if "conversation" not in st.session_state:
         st.session_state.conversation = []
     if "chat_history" not in st.session_state:
@@ -35,6 +43,7 @@ def init_state() -> None:
     if not st.session_state.conversation:
         st.session_state.conversation.append({"role": "assistant", "content": core.SYSTEM_START})
         st.session_state.chat_history.append(("assistant", core.SYSTEM_START))
+        mdb.save_message(st.session_state.session_id, "assistant", core.SYSTEM_START)
 
 
 def format_message(role: str, content: str) -> None:
@@ -112,12 +121,18 @@ def run_publish() -> None:
 
         st.session_state.publish_url = live_url
         if live_url.startswith("Local preview"):
-            st.session_state.chat_history.append(("assistant", f"🛠️ Your site was generated locally.\n{live_url}"))
+            message = f"🛠️ Your site was generated locally.\n{live_url}"
+            st.session_state.chat_history.append(("assistant", message))
+            mdb.save_message(st.session_state.session_id, "assistant", message)
         else:
-            st.session_state.chat_history.append(("assistant", f"🎉 Your website is live!\n{live_url}"))
+            message = f"🎉 Your website is live!\n{live_url}"
+            st.session_state.chat_history.append(("assistant", message))
+            mdb.save_message(st.session_state.session_id, "assistant", message)
     except Exception as exc:
         st.session_state.last_error = str(exc)
-        st.session_state.chat_history.append(("assistant", f"❌ Sorry, something went wrong while building your site:\n{exc}"))
+        message = f"❌ Sorry, something went wrong while building your site:\n{exc}"
+        st.session_state.chat_history.append(("assistant", message))
+        mdb.save_message(st.session_state.session_id, "assistant", message)
     finally:
         st.session_state.status = ""
 
@@ -129,9 +144,12 @@ def handle_user_input(user_text: str) -> None:
 
     st.session_state.chat_history.append(("user", user_text))
     st.session_state.conversation.append({"role": "user", "content": user_text})
+    mdb.save_message(st.session_state.session_id, "user", user_text)
 
     if any(trigger in user_text.lower() for trigger in PUBLISH_TRIGGERS):
-        st.session_state.chat_history.append(("assistant", "🚀 Generating your website now. This will take a few seconds."))
+        publish_message = "🚀 Generating your website now. This will take a few seconds."
+        st.session_state.chat_history.append(("assistant", publish_message))
+        mdb.save_message(st.session_state.session_id, "assistant", publish_message)
         run_publish()
         return
 
@@ -142,6 +160,7 @@ def handle_user_input(user_text: str) -> None:
         st.session_state.last_error = str(exc)
 
     st.session_state.chat_history.append(("assistant", bot_text))
+    mdb.save_message(st.session_state.session_id, "assistant", bot_text)
 
 
 def main() -> None:
