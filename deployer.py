@@ -93,16 +93,33 @@ def _next_site_suffix(name: str) -> str:
 
 def _create_site(business_name: str | None = None) -> dict:
     normalized_name = _normalize_site_name(business_name or "chat2site")
-    suffix = _next_site_suffix(normalized_name)
-    site_name = f"{normalized_name}-{suffix}"
+    last_error = None
+    max_attempts = 10
 
-    r = requests.post(
-        f"{NETLIFY_API}/sites",
-        headers=_headers(),
-        json={"name": site_name}
+    for attempt in range(max_attempts):
+        suffix = _next_site_suffix(normalized_name)
+        site_name = f"{normalized_name}-{suffix}"
+
+        r = requests.post(
+            f"{NETLIFY_API}/sites",
+            headers=_headers(),
+            json={"name": site_name}
+        )
+
+        try:
+            r.raise_for_status()
+            return r.json()
+        except requests.HTTPError as exc:
+            last_error = exc
+            if r.status_code in {409, 422}:
+                # Netlify rejected this generated site name; try a different one.
+                continue
+            raise
+
+    raise RuntimeError(
+        f"Failed to create Netlify site after {max_attempts} attempts."
+        f" Last error: {last_error}"
     )
-    r.raise_for_status()
-    return r.json()
 
 
 def deploy_site(folder: str, business_name: str | None = None) -> str:
