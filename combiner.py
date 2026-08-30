@@ -29,7 +29,7 @@ def get_groq_key() -> str:
 
 llm = ChatGroq(
     groq_api_key=get_groq_key(),
-    model_name="llama-3.3-70b-versatile",
+    model_name="openai/gpt-oss-20b",
     temperature=0,
     max_tokens=8192
 )
