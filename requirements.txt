@@ -4,5 +4,8 @@ langchain-groq
 python-dotenv
 jinja2
 requests
-streamlit
+streamlit>=1.41.0
 pymongo
+twilio
+groq
+edge-tts

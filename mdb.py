@@ -1,13 +1,18 @@
 import os
 import datetime
+import uuid
 from dotenv import load_dotenv
 import streamlit as st
-from pymongo import MongoClient
+from pymongo import MongoClient, DESCENDING
 
 load_dotenv()
 
 _client = None
 
+
+# ---------------------------------------------------------------------------
+# Connection helpers
+# ---------------------------------------------------------------------------
 
 def get_mongo_uri() -> str:
     uri = None
@@ -38,6 +43,10 @@ def get_database():
     return get_client()[db_name]
 
 
+# ---------------------------------------------------------------------------
+# Legacy – conversations collection
+# ---------------------------------------------------------------------------
+
 def get_collection():
     collection_name = os.getenv("MONGODB_COLLECTION", "conversations")
     return get_database()[collection_name]
@@ -53,8 +62,20 @@ def create_session(session_id: str, metadata: dict | None = None) -> None:
         "updated_at": now,
         "metadata": metadata,
         "conversation": [],
+        "ground_truth": {},
     }
     get_collection().insert_one(session_doc)
+
+
+def save_ground_truth(session_id: str, ground_truth: dict | None, timestamp: datetime.datetime | None = None) -> None:
+    if timestamp is None:
+        timestamp = datetime.datetime.utcnow()
+    payload = ground_truth or {}
+    get_collection().update_one(
+        {"session_id": session_id},
+        {"$set": {"ground_truth": payload, "updated_at": timestamp}},
+        upsert=False,
+    )
 
 
 def save_message(session_id: str, role: str, content: str, timestamp: datetime.datetime | None = None) -> None:
@@ -70,3 +91,190 @@ def save_message(session_id: str, role: str, content: str, timestamp: datetime.d
         {"$push": {"conversation": message}, "$set": {"updated_at": timestamp}},
         upsert=False,
     )
+
+
+# ---------------------------------------------------------------------------
+# Users collection
+# ---------------------------------------------------------------------------
+
+def _users():
+    return get_database()["users"]
+
+
+def get_user_by_phone(phone_number: str) -> dict | None:
+    """Return the user document for a given phone number, or None."""
+    return _users().find_one({"phone_number": phone_number})
+
+
+def create_user(phone_number: str) -> dict:
+    """Create a new user record and return it."""
+    now = datetime.datetime.utcnow()
+    doc = {
+        "user_id": str(uuid.uuid4()),
+        "phone_number": phone_number,
+        "created_at": now,
+        "last_login_at": now,
+        "status": "active",
+    }
+    _users().insert_one(doc)
+    return doc
+
+
+def get_or_create_user(phone_number: str) -> dict:
+    """Fetch existing user or create one if they don't exist."""
+    user = get_user_by_phone(phone_number)
+    if user is None:
+        user = create_user(phone_number)
+    return user
+
+
+def update_last_login(user_id: str) -> None:
+    """Stamp the last_login_at field to now."""
+    _users().update_one(
+        {"user_id": user_id},
+        {"$set": {"last_login_at": datetime.datetime.utcnow()}},
+    )
+
+
+# ---------------------------------------------------------------------------
+# OTP sessions collection
+# ---------------------------------------------------------------------------
+
+def _otp_sessions():
+    return get_database()["otp_sessions"]
+
+
+def create_otp_session(phone_number: str, otp_code: str, ttl_seconds: int = 300) -> str:
+    """
+    Store an OTP session and return the session_token.
+    The record expires after `ttl_seconds` (default 5 minutes).
+    """
+    now = datetime.datetime.utcnow()
+    token = str(uuid.uuid4())
+    doc = {
+        "session_token": token,
+        "phone_number": phone_number,
+        "otp_code": otp_code,
+        "created_at": now,
+        "expires_at": now + datetime.timedelta(seconds=ttl_seconds),
+        "verified": False,
+        "attempts": 0,
+    }
+    _otp_sessions().insert_one(doc)
+    return token
+
+
+def verify_otp(session_token: str, otp_code: str) -> dict:
+    """
+    Verify an OTP code for a given session token.
+    Returns {"ok": True, "phone_number": ...} on success, or {"ok": False, "reason": ...}.
+    Max 5 attempts per session.
+    """
+    now = datetime.datetime.utcnow()
+    record = _otp_sessions().find_one({"session_token": session_token, "verified": False})
+
+    if record is None:
+        return {"ok": False, "reason": "Session not found or already used."}
+
+    if record["expires_at"] < now:
+        return {"ok": False, "reason": "OTP has expired. Please request a new one."}
+
+    if record["attempts"] >= 5:
+        return {"ok": False, "reason": "Too many failed attempts. Please request a new OTP."}
+
+    # Increment attempt counter
+    _otp_sessions().update_one(
+        {"session_token": session_token},
+        {"$inc": {"attempts": 1}},
+    )
+
+    if record["otp_code"] != otp_code.strip():
+        return {"ok": False, "reason": "Incorrect OTP. Please try again."}
+
+    # Mark as verified
+    _otp_sessions().update_one(
+        {"session_token": session_token},
+        {"$set": {"verified": True}},
+    )
+    return {"ok": True, "phone_number": record["phone_number"]}
+
+
+# ---------------------------------------------------------------------------
+# Projects collection
+# ---------------------------------------------------------------------------
+
+def _projects():
+    return get_database()["projects"]
+
+
+def create_project(user_id: str, project_name: str, site_data: dict | None = None) -> dict:
+    """Create a new project record linked to a user and return it."""
+    now = datetime.datetime.utcnow()
+    doc = {
+        "project_id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "project_name": project_name,
+        "status": "draft",
+        "created_at": now,
+        "updated_at": now,
+        "site_data": site_data or {},
+        "deployment": {
+            "live_url": "",
+            "netlify_site_id": "",
+            "is_published": False,
+            "updated_in_place": False,
+        },
+        "version": 1,
+    }
+    _projects().insert_one(doc)
+    return doc
+
+
+def get_projects_by_user(user_id: str) -> list[dict]:
+    """Return all projects belonging to a user, newest first."""
+    cursor = _projects().find(
+        {"user_id": user_id},
+        sort=[("updated_at", DESCENDING)],
+    )
+    return list(cursor)
+
+
+def get_project(project_id: str, user_id: str) -> dict | None:
+    """Return a single project if it belongs to the given user."""
+    return _projects().find_one({"project_id": project_id, "user_id": user_id})
+
+
+def update_project(project_id: str, user_id: str, updates: dict) -> None:
+    """
+    Apply a partial update to a project.
+    Only updates fields provided in `updates`.
+    Always increments the version and stamps updated_at.
+    """
+    updates["updated_at"] = datetime.datetime.utcnow()
+    _projects().update_one(
+        {"project_id": project_id, "user_id": user_id},
+        {"$set": updates, "$inc": {"version": 1}},
+    )
+
+
+def set_project_deployment(project_id: str, user_id: str, live_url: str, netlify_site_id: str) -> None:
+    """Save deployment info to a project after it goes live."""
+    _projects().update_one(
+        {"project_id": project_id, "user_id": user_id},
+        {
+            "$set": {
+                "deployment.live_url": live_url,
+                "deployment.netlify_site_id": netlify_site_id,
+                "deployment.is_published": True,
+                "deployment.updated_in_place": True,
+                "status": "published",
+                "updated_at": datetime.datetime.utcnow(),
+            },
+            "$inc": {"version": 1},
+        },
+    )
+
+
+def delete_project(project_id: str, user_id: str) -> None:
+    """Hard-delete a project (admin / user action)."""
+    _projects().delete_one({"project_id": project_id, "user_id": user_id})
