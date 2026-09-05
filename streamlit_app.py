@@ -139,9 +139,7 @@ def _render_auth_controls() -> None:
     _, right = st.columns([5, 1])
     with right:
         with st.popover("Log in", use_container_width=True):
-            if _s("auth_phase") == "otp":
-                screen_otp()
-            else:
+            if _s("auth_phase") != "otp":
                 screen_login()
 
 
@@ -655,6 +653,12 @@ def screen_chat():
     _render_auth_controls()
     _render_chat_sidebar(proj)
 
+    if _s("auth_phase") == "otp":
+        with st.container(border=True):
+            st.info("Your OTP was sent. Enter it below to finish logging in.")
+            screen_otp()
+        st.divider()
+
     if _s("voice_call_mode"):
         _render_voice_call()
         return
@@ -701,8 +705,7 @@ def main() -> None:
         screen_chat()
 
     elif phase in {"login", "otp"}:
-        _set("auth_phase", "chat")
-        st.rerun()
+        screen_chat()
 
     else:
         _set("auth_phase", "chat")
