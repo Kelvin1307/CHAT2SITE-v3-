@@ -48,6 +48,22 @@ After deployment:
    ```
 4. Save - the app will automatically restart
 
+## Step 6: Enable Razorpay publish payments
+1. In Razorpay, finish account activation and enable **Payment Links** for your account.
+2. Start in **Test Mode** and generate a Key ID and Key Secret under **Account & Settings → API Keys**.
+3. Add these entries to Streamlit Cloud **Settings → Secrets** (or `.streamlit/secrets.toml` locally):
+   ```toml
+   RAZORPAY_KEY_ID = "rzp_test_your_key_id"
+   RAZORPAY_KEY_SECRET = "your_test_key_secret"
+   RAZORPAY_CALLBACK_URL = "https://your-app-name.streamlit.app/"
+   ```
+   Set the callback to the app's public HTTPS URL. Keep the Key Secret server-side; never put it in frontend code or commit it to Git.
+4. Test with Razorpay's test payment methods. The app verifies Razorpay's signed redirect and fetches the Payment Link from Razorpay before deploying.
+5. After testing, activate the account and replace both test credentials with **Live Mode** API keys in Streamlit secrets. Do not mix test and live keys.
+6. Confirm your settlement bank account, KYC/business and website/app details, customer support contact, and required policies are complete. Check fees, settlement timing, and applicable tax/compliance requirements with Razorpay or your accountant.
+
+Each publish or update by a signed-in user for a saved project costs ₹9. Guests keep the existing unpaid publish behavior. A verified payment can be retried for that project if deployment fails; successful deployments consume it.
+
 ## Done! 🚀
 Your app is now deployed and using secrets securely.
 

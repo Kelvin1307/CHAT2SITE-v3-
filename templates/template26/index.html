@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ name }} | {{ title }}</title>
+  <meta name="description" content="{{ bio }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- NAV -->
+  <header id="navbar">
+    <nav class="nav-container">
+      <a href="#hero" class="nav-logo"><span class="prompt-char">~/</span>{{ (name or '').split()[0] | lower }}</a>
+      <button id="navToggle" class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+      <ul id="navMenu" class="nav-links">
+        {% if skills %}<li><a href="#skills"><span class="dim">#</span>skills</a></li>{% endif %}
+        {% if projects %}<li><a href="#projects"><span class="dim">#</span>projects</a></li>{% endif %}
+        {% if experience %}<li><a href="#experience"><span class="dim">#</span>experience</a></li>{% endif %}
+        {% if education %}<li><a href="#education"><span class="dim">#</span>education</a></li>{% endif %}
+        <li><a href="#contact"><span class="dim">#</span>contact</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <!-- HERO -->
+  <section id="hero" class="hero">
+    <div class="hero-inner">
+      <div class="terminal-window">
+        <div class="terminal-titlebar">
+          <span class="dot red"></span>
+          <span class="dot yellow"></span>
+          <span class="dot green"></span>
+          <span class="terminal-title">portfolio.sh</span>
+        </div>
+        <div class="terminal-body">
+          <p class="terminal-line"><span class="prompt">$</span> <span class="cmd">whoami</span></p>
+          <h1 class="terminal-name"><span class="cursor-blink">&gt;</span> {{ name }}</h1>
+          <p class="terminal-line"><span class="prompt">$</span> <span class="cmd">cat role.txt</span></p>
+          <p class="terminal-output title-out">{{ title }}</p>
+          {% if bio %}
+          <p class="terminal-line"><span class="prompt">$</span> <span class="cmd">cat bio.txt</span></p>
+          <p class="terminal-output bio-out">{{ bio }}</p>
+          {% endif %}
+          {% if location %}
+          <p class="terminal-line"><span class="prompt">$</span> <span class="cmd">echo $LOCATION</span></p>
+          <p class="terminal-output">{{ location }}</p>
+          {% endif %}
+          <p class="terminal-line blink-line"><span class="prompt">$</span> <span class="cursor-block">&nbsp;</span></p>
+        </div>
+      </div>
+      <div class="hero-ctas">
+        {% if projects %}<a href="#projects" class="btn-primary">View Projects</a>{% endif %}
+        <a href="#contact" class="btn-ghost">Get in Touch</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- SKILLS -->
+  {% if skills %}
+  <section id="skills" class="section">
+    <div class="container">
+      <h2 class="section-title"><span class="line-num">01.</span> Tech Stack</h2>
+      <div class="skills-grid">
+        {% for skill in skills %}
+        <span class="skill-badge">{{ skill }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- PROJECTS -->
+  {% if projects %}
+  <section id="projects" class="section">
+    <div class="container">
+      <h2 class="section-title"><span class="line-num">02.</span> Projects</h2>
+      <div class="projects-grid">
+        {% for project in projects %}
+        <div class="project-card">
+          <div class="file-header">
+            <span class="file-icon">&#128196;</span>
+            <span class="file-name">
+              {% if project.url %}
+              <a href="{{ project.url }}" target="_blank" rel="noopener">{{ project.name | replace(' ', '_') | lower }}.md</a>
+              {% else %}
+              <span>{{ project.name | replace(' ', '_') | lower }}.md</span>
+              {% endif %}
+            </span>
+            {% if project.tech and project.tech | length > 0 %}
+            <span class="file-ext-badge">{{ project.tech[0] }}</span>
+            {% endif %}
+          </div>
+          <div class="file-body">
+            <p class="file-comment">// {{ project.description }}</p>
+            {% if project.tech %}
+            <div class="tech-line">
+              <span class="kw">const</span> <span class="var">stack</span> = [
+              {% for t in project.tech %}<span class="str">"{{ t }}"</span>{% if not loop.last %}, {% endif %}{% endfor %}
+              ];
+            </div>
+            {% endif %}
+            {% if project.url %}
+            <div class="file-footer">
+              <a href="{{ project.url }}" target="_blank" rel="noopener" class="file-link">&#128279; Open Project</a>
+            </div>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- EXPERIENCE -->
+  {% if experience %}
+  <section id="experience" class="section">
+    <div class="container">
+      <h2 class="section-title"><span class="line-num">03.</span> Experience</h2>
+      <div class="timeline">
+        {% for exp in experience %}
+        <div class="timeline-item">
+          <div class="timeline-dot"></div>
+          <div class="timeline-content">
+            <div class="exp-header">
+              <span class="exp-role">{{ exp.role }}</span>
+              <span class="exp-duration">{{ exp.duration }}</span>
+            </div>
+            <p class="exp-company"><span class="at-sign">@</span>{{ exp.company }}</p>
+            {% if exp.description %}<p class="exp-desc">{{ exp.description }}</p>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- EDUCATION -->
+  {% if education %}
+  <section id="education" class="section">
+    <div class="container">
+      <h2 class="section-title"><span class="line-num">04.</span> Education</h2>
+      <div class="edu-grid">
+        {% for edu in education %}
+        <div class="edu-card">
+          <span class="edu-year">{{ edu.year_start }}{% if edu.year_end %} &ndash; {{ edu.year_end }}{% endif %}</span>
+          <strong class="edu-degree">{{ edu.degree }}{% if edu.field %} in {{ edu.field }}{% endif %}</strong>
+          <p class="edu-inst">{{ edu.institution }}</p>
+          {% if edu.grade %}<p class="edu-grade"><span class="kw">grade:</span> {{ edu.grade }}</p>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- CERTIFICATIONS & AWARDS -->
+  {% if certifications or awards %}
+  <section id="certs" class="section">
+    <div class="container certs-row">
+      {% if certifications %}
+      <div class="cert-block">
+        <h2 class="section-title"><span class="line-num">05.</span> Certifications</h2>
+        <ul class="list-items">
+          {% for cert in certifications %}
+          <li><span class="list-bullet">&#10003;</span> {% if cert is mapping %}{{ cert.name }}{% else %}{{ cert }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+      {% if awards %}
+      <div class="cert-block">
+        <h2 class="section-title"><span class="line-num">06.</span> Awards</h2>
+        <ul class="list-items">
+          {% for award in awards %}
+          <li><span class="list-bullet">&#9733;</span> {% if award is mapping %}{{ award.title }}{% else %}{{ award }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- CONTACT -->
+  <section id="contact" class="section contact-section">
+    <div class="container">
+      <h2 class="section-title"><span class="line-num">07.</span> Contact</h2>
+      <div class="contact-terminal">
+        <p class="terminal-line"><span class="prompt">$</span> <span class="cmd">send --message</span></p>
+        <div class="contact-links">
+          {% if email %}<a href="mailto:{{ email }}" class="contact-link"><span class="link-icon">&#9993;</span> {{ email }}</a>{% endif %}
+          {% if phone %}<a href="tel:{{ phone }}" class="contact-link"><span class="link-icon">&#128222;</span> {{ phone }}</a>{% endif %}
+          {% if linkedin %}<a href="{{ linkedin }}" target="_blank" rel="noopener" class="contact-link"><span class="link-icon">&#128279;</span> LinkedIn</a>{% endif %}
+          {% if github %}<a href="{{ github }}" target="_blank" rel="noopener" class="contact-link"><span class="link-icon">&#128025;</span> GitHub</a>{% endif %}
+          {% if website %}<a href="{{ website }}" target="_blank" rel="noopener" class="contact-link"><span class="link-icon">&#127760;</span> Website</a>{% endif %}
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p class="footer-text"><span class="prompt">$</span> echo "&copy; {{ name }}{% if location %} &bull; {{ location }}{% endif %}"</p>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

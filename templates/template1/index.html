@@ -6,7 +6,6 @@
   <title>{{ brand.name or business_name }} — {{ business_type }} in {{ city }}</title>
   <meta name="description" content="{{ brand.name or business_name }} is a leading {{ business_type }} in {{ city }}. {{ hero.subtitle or 'We deliver world-class solutions.' }} Contact: {{ email or phone }}.">
   <meta name="robots" content="index, follow">
-  <link rel="canonical" href="#">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
@@ -301,13 +300,8 @@
           {% set socials = (footer.social or footer.socials or []) if footer else [] %}
           {% if socials %}
             {% for s in socials %}
-            <li><a href="{{ s.url or '#' }}">{{ s.platform or s }}</a></li>
-            {% endfor %}
-          {% else %}
-            <li><a href="#">LinkedIn</a></li>
-            <li><a href="#">Twitter</a></li>
-            <li><a href="#">Instagram</a></li>
-          {% endif %}
+            <li><a href="{{ s.url }}">{{ s.platform or s }}</a></li>
+            {% endfor %}{% endif %}
         </ul>
       </div>
     </div>

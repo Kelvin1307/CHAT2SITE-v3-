@@ -1,27 +1,38 @@
 """
-streamlit_app.py  –  Chat2Site  (v3 with Phone Login + Project Dashboard)
+streamlit_app.py  -  Chat2Site  (v3 with Phone Login + Project Dashboard + Portfolio)
 
 User journey:
-  1. Login screen → phone number → Send OTP
-  2. OTP verification screen → enter code
-  3. Project dashboard → see saved projects / create new
-  4. Project chat → build / edit website data
-  5. Publish → deploy (new site) or update in-place (existing site)
+  1. Sign in with Google or use phone number -> Send OTP
+  2. Project dashboard -> see saved projects / create new (business or portfolio)
+  3. Project chat -> build / edit website data; upload PDF resume or business image
+  4. Choose template from numbered card catalog
+  5. Publish -> deploy (new site) or update in-place (existing site)
   6. Logout
 """
 
 import os
+import re
 import uuid
 from dotenv import load_dotenv
 import streamlit as st
 
 import chat2site_core as core
+import portfolio_core as portfolio
 from combiner import combine_json
 from renderer3 import render_page
 from deployer import deploy_site, deploy_to_existing_site
+from template_catalog import (
+    get_templates_by_category,
+    get_preview_path,
+    recommend_portfolio_template,
+    validate_template_id,
+    get_template,
+)
 import mdb
 import auth
 import voice
+import payments
+from template_chooser import choose_template
 
 load_dotenv()
 
@@ -47,10 +58,12 @@ def _set(key, value):
 def _init_auth_state():
     """Initialise authentication-related session keys."""
     for key, default in {
-        "auth_phase": "chat",           # login | otp | dashboard | chat
+        "auth_phase": "chat",
         "auth_phone": "",
         "auth_session_token": "",
-        "auth_user": None,              # full user doc from mdb
+        "auth_user": None,
+        "auth_provider": "",
+        "auth_google_sub": "",
         "auth_otp_delivery": "",
         "auth_error": "",
         "pending_guest_project": None,
@@ -62,7 +75,7 @@ def _init_auth_state():
 def _init_project_state():
     """Initialise project / chat session keys."""
     for key, default in {
-        "active_project": None,         # full project doc from mdb
+        "active_project": None,
         "conversation": [],
         "chat_history": [],
         "style_asked": False,
@@ -74,6 +87,13 @@ def _init_project_state():
         "voice_last_audio": None,
         "voice_last_recording_id": "",
         "voice_error": "",
+        # --- NEW ---
+        "project_type": "business",           # "business" | "student_portfolio"
+        "selected_template_id": None,         # int | None
+        "template_selection_pending": False,  # True when cards are showing
+        "portfolio_data": {},                 # extracted portfolio data dict
+        "resume_processed": False,            # True after PDF extraction done
+        "resume_pdf_bytes": None,             # Original PDF, kept only in the active session
     }.items():
         if key not in st.session_state:
             st.session_state[key] = default
@@ -90,6 +110,8 @@ def _reset_chat():
         "conversation", "chat_history", "style_asked", "status", "publish_url",
         "last_error", "publish_confirmation_pending", "voice_last_audio",
         "voice_last_recording_id", "voice_error",
+        "project_type", "selected_template_id", "template_selection_pending",
+        "portfolio_data", "resume_processed", "resume_pdf_bytes",
     ]:
         if key in st.session_state:
             del st.session_state[key]
@@ -99,8 +121,67 @@ def _is_authenticated() -> bool:
     return bool(_s("auth_user"))
 
 
+def _sync_google_auth() -> None:
+    """Load the signed-in Google identity into the app's MongoDB user model."""
+    if not st.user.is_logged_in:
+        if _s("auth_provider") == "google":
+            _set("auth_user", None)
+            _set("auth_provider", "")
+            _set("auth_google_sub", "")
+        return
+
+    google_sub = st.user.get("sub")
+    if not google_sub:
+        raise RuntimeError("Google sign-in did not provide a user subject.")
+
+    same_google_user = (
+        _s("auth_provider") == "google"
+        and _s("auth_google_sub") == google_sub
+        and _is_authenticated()
+    )
+    if same_google_user:
+        return
+
+    previous_user = _is_authenticated()
+    guest_project = _s("active_project")
+    if guest_project and not guest_project.get("user_id"):
+        _set("pending_guest_project", guest_project)
+    elif previous_user:
+        _reset_chat()
+        _set("active_project", None)
+        _set("pending_guest_project", None)
+
+    user = mdb.get_or_create_google_user(
+        google_sub=google_sub,
+        email=st.user.get("email"),
+        display_name=st.user.get("name"),
+    )
+
+    _set("auth_user", user)
+    _set("auth_provider", "google")
+    _set("auth_google_sub", google_sub)
+    _set("auth_phase", "dashboard")
+
+
+def _logout() -> None:
+    """Log out of Google OIDC or clear the phone-authenticated app session."""
+    for key in list(st.session_state.keys()):
+        del st.session_state[key]
+
+    if st.user.is_logged_in:
+        st.logout()
+        return
+    st.rerun()
+
+
 def _is_saved_project(project: dict | None) -> bool:
-    return bool(project and project.get("user_id") and _is_authenticated())
+    user = _s("auth_user") or {}
+    return bool(
+        project
+        and project.get("user_id")
+        and project["user_id"] == user.get("user_id")
+        and _is_authenticated()
+    )
 
 
 def _create_guest_project() -> dict:
@@ -110,6 +191,8 @@ def _create_guest_project() -> dict:
         "project_name": "Guest Project",
         "status": "draft",
         "site_data": {},
+        "project_type": "business",
+        "template_id": None,
         "deployment": {
             "live_url": "",
             "netlify_site_id": "",
@@ -130,15 +213,13 @@ def _render_auth_controls() -> None:
     if _is_authenticated():
         left, right = st.columns([5, 1])
         with right:
-            if st.button("Log out", key="btn_logout_top", use_container_width=True):
-                for key in list(st.session_state.keys()):
-                    del st.session_state[key]
-                st.rerun()
+            if st.button("Log out", key="btn_logout_top", width="stretch"):
+                _logout()
         return
 
     _, right = st.columns([5, 1])
     with right:
-        with st.popover("Log in", use_container_width=True):
+        with st.popover("Log in", width="stretch"):
             if _s("auth_phase") != "otp":
                 screen_login()
 
@@ -151,34 +232,45 @@ def _start_chat_for_project(project: dict):
 
     _init_project_state()
 
+    # Restore project_type and template_id from saved project
+    ptype = project.get("project_type", "business")
+    _set("project_type", ptype)
+    tid = project.get("template_id")
+    if tid:
+        _set("selected_template_id", tid)
+
+    site_data = project.get("site_data") or {}
+    if ptype == "student_portfolio":
+        _set("portfolio_data", site_data)
+
     # Seed conversation with greeting
     if not st.session_state.conversation:
-        greeting = core.SYSTEM_START
+        greeting = portfolio.PORTFOLIO_START if ptype == "student_portfolio" else core.SYSTEM_START
         st.session_state.conversation.append({"role": "assistant", "content": greeting})
         st.session_state.chat_history.append(("assistant", greeting))
 
         # If editing an existing project, inject context
-        site_data = project.get("site_data") or {}
         if site_data:
             existing_info = (
-                f"📂 You are editing *{project['project_name']}*. "
+                f"You are editing *{project['project_name']}*. "
                 f"The current details are:\n{_format_site_data(site_data)}\n\n"
-                "You can update any of these details or say 'publish' / 'update site' to redeploy."
+                "You can update any details or say 'publish' / 'update site' to redeploy."
             )
             st.session_state.chat_history.append(("assistant", existing_info))
             st.session_state.conversation.append({"role": "assistant", "content": existing_info})
 
 
 def _format_site_data(sd: dict) -> str:
+    skip = {"project_type", "template_id"}
     lines = []
     for k, v in sd.items():
-        if v:
-            lines.append(f"• **{k.replace('_', ' ').title()}**: {v}")
+        if v and k not in skip:
+            lines.append(f"- **{k.replace('_', ' ').title()}**: {v}")
     return "\n".join(lines) if lines else "_(no details yet)_"
 
 
 # ---------------------------------------------------------------------------
-# Chat helpers (ported from original app, now project-aware)
+# Chat helpers
 # ---------------------------------------------------------------------------
 
 def format_message(role: str, content: str) -> None:
@@ -192,121 +284,313 @@ def get_user_transcript() -> list[str]:
     return [msg[1] for msg in st.session_state.chat_history if msg[0] == "user"]
 
 
+# ---------------------------------------------------------------------------
+# Template card rendering
+# ---------------------------------------------------------------------------
+
+def _render_template_cards(category: str) -> None:
+    """Render template picker cards for the given category."""
+    templates = get_templates_by_category(category)
+    id_range = "1-20" if category == "business" else "21-30"
+    st.markdown(f"### Choose your template ({id_range})")
+    st.caption("Click a card to select it, or type the template number in the chat.")
+
+    cols_per_row = 3
+    for row_start in range(0, len(templates), cols_per_row):
+        row = templates[row_start: row_start + cols_per_row]
+        cols = st.columns(len(row))
+        for col, tmpl in zip(cols, row):
+            with col:
+                with st.container(border=True):
+                    preview = get_preview_path(tmpl["id"])
+                    if os.path.exists(preview):
+                        st.image(preview, width="stretch")
+                    else:
+                        st.markdown(
+                            f"<div style='height:100px;background:#1e293b;border-radius:8px;"
+                            f"display:flex;align-items:center;justify-content:center;"
+                            f"color:#94a3b8;font-size:0.85rem;'>Preview #{tmpl['id']}</div>",
+                            unsafe_allow_html=True,
+                        )
+                    st.markdown(f"**#{tmpl['id']} {tmpl['name']}**")
+                    st.caption(tmpl["description"])
+                    if st.button(
+                        f"Select #{tmpl['id']}",
+                        key=f"tmpl_btn_{tmpl['id']}",
+                        width="stretch",
+                    ):
+                        _select_template(tmpl["id"])
+
+
+# ---------------------------------------------------------------------------
+# Bot logic
+# ---------------------------------------------------------------------------
+
+def _select_template(template_id: int) -> None:
+    """Persist a user-selected template and clear the selection-pending flag."""
+    ptype = _s("project_type", "business")
+    ok, err = validate_template_id(template_id, expected_category=ptype)
+    if not ok:
+        st.session_state.chat_history.append(("assistant", f"Sorry: {err}"))
+        st.rerun()
+        return
+
+    _set("selected_template_id", template_id)
+    _set("template_selection_pending", False)
+
+    # Persist to saved project
+    proj = _s("active_project")
+    if _is_saved_project(proj):
+        mdb.update_project(proj["project_id"], proj["user_id"], {"template_id": template_id})
+        st.session_state.active_project["template_id"] = template_id
+    elif proj:
+        proj["template_id"] = template_id
+
+    tmpl = get_template(template_id)
+    name = tmpl["name"] if tmpl else str(template_id)
+    msg = f"Template **#{template_id} - {name}** selected! Say 'publish' when you're ready to deploy."
+    st.session_state.chat_history.append(("assistant", msg))
+    st.session_state.conversation.append({"role": "assistant", "content": msg})
+    st.rerun()
+
+
+def _merge_portfolio_data(existing: dict, extracted: dict) -> dict:
+    merged = dict(existing or {})
+    for key, value in (extracted or {}).items():
+        if value not in ("", None, []):
+            merged[key] = value
+        elif key not in merged:
+            merged[key] = value
+    merged["project_type"] = "student_portfolio"
+    return merged
+
+
 def run_bot_reply() -> str:
-    try:
-        transcript = get_user_transcript()
-        website_data = core.extract_website_json(transcript)
-        # Persist extracted data to project
-        proj = _s("active_project")
-        if _is_saved_project(proj):
-            # Merge newly extracted partial data with existing stored site_data
-            existing = proj.get("site_data") or {}
-            merged_site_data = {**existing, **(website_data or {})}
-            mdb.update_project(proj["project_id"], proj["user_id"], {"site_data": merged_site_data})
-            st.session_state.active_project["site_data"] = merged_site_data
-        elif proj:
-            proj["site_data"] = {**(proj.get("site_data") or {}), **(website_data or {})}
-    except Exception as exc:
-        st.session_state.last_error = f"Extraction error: {exc}"
-        website_data = {}
+    ptype = _s("project_type", "business")
 
-    extra_system = []
-    if core.is_website_data_complete(website_data):
-        extra_system.append({
-            "role": "system",
-            "content": (
-                "✅ All required website details have been collected. "
-                "Do NOT ask any more questions about the business. "
-                "Warmly confirm everything is ready and ask the user to say 'publish' or 'update site' to launch/update their site."
-            ),
-        })
+    if ptype == "student_portfolio":
+        # Portfolio bot
+        try:
+            transcript = get_user_transcript()
+            pd_data = portfolio.extract_portfolio_json(transcript, st.session_state.llm)
+            pd_data = _merge_portfolio_data(_s("portfolio_data", {}), pd_data)
+            _set("portfolio_data", pd_data)
+            proj = _s("active_project")
+            if _is_saved_project(proj):
+                merged = {**proj.get("site_data", {}), **pd_data}
+                mdb.update_project(proj["project_id"], proj["user_id"], {"site_data": merged})
+                st.session_state.active_project["site_data"] = merged
+            elif proj:
+                proj["site_data"] = {**proj.get("site_data", {}), **pd_data}
+        except Exception as exc:
+            st.session_state.last_error = f"Extraction error: {exc}"
+            return f"I couldn't extract your portfolio details just now: {exc}. Please try again."
+
+        if portfolio.is_portfolio_data_complete(pd_data):
+            if not _s("selected_template_id"):
+                _set("template_selection_pending", True)
+            return (
+                "Your portfolio details are ready. Choose a template card below, "
+                "or say 'publish' and I'll pick a suitable one."
+            )
+
+        messages = [
+            {"role": "system", "content": portfolio.PORTFOLIO_CONVO_PROMPT},
+            *st.session_state.conversation[-18:],
+        ]
+        response = st.session_state.llm.invoke(messages)
+        return response.content
+
     else:
-        style_filled = bool(website_data.get("color_theme")) or bool(website_data.get("design_style"))
-        core_mostly_done = bool(website_data.get("business_name")) and bool(website_data.get("services"))
+        # Business bot (original logic)
+        try:
+            transcript = get_user_transcript()
+            website_data = core.extract_website_json(transcript)
+            proj = _s("active_project")
+            if _is_saved_project(proj):
+                existing = proj.get("site_data") or {}
+                merged_site_data = {**existing, **(website_data or {})}
+                mdb.update_project(proj["project_id"], proj["user_id"], {"site_data": merged_site_data})
+                st.session_state.active_project["site_data"] = merged_site_data
+            elif proj:
+                proj["site_data"] = {**(proj.get("site_data") or {}), **(website_data or {})}
+        except Exception as exc:
+            st.session_state.last_error = f"Extraction error: {exc}"
+            return f"I couldn't extract the website details just now: {exc}. Please try again."
 
-        if core_mostly_done and not style_filled and not st.session_state.style_asked:
-            st.session_state.style_asked = True
+        extra_system = []
+        if core.is_website_data_complete(website_data):
+            # Show business template cards when data is ready
+            if not _s("template_selection_pending") and not _s("selected_template_id"):
+                _set("template_selection_pending", True)
             extra_system.append({
                 "role": "system",
                 "content": (
-                    "Core business info is mostly collected. "
-                    "If you haven't yet, gently ask once about preferred colour palette or design style. "
-                    "If the user says they don't know or don't mind, accept that and move on — do NOT ask again."
+                    "All required website details have been collected. "
+                    "Do NOT ask any more questions about the business. "
+                    "Tell the user their info is ready and that template options are shown below. "
+                    "They can pick one or say 'publish' to use the smart recommendation."
                 ),
             })
+        else:
+            style_filled = bool(website_data.get("color_theme")) or bool(website_data.get("design_style"))
+            core_mostly_done = bool(website_data.get("business_name")) and bool(website_data.get("services"))
 
-    messages = [
-        {"role": "system", "content": core.CONVO_PROMPT},
-        *extra_system,
-        *st.session_state.conversation[-18:],
-    ]
-    response = st.session_state.llm.invoke(messages)
-    return response.content
+            if core_mostly_done and not style_filled and not st.session_state.style_asked:
+                st.session_state.style_asked = True
+                _set("template_selection_pending", True)
+                extra_system.append({
+                    "role": "system",
+                    "content": (
+                        "Core business info is mostly collected. "
+                        "Tell the user their template options are shown below. "
+                        "They can pick one or just share their preferred style/colour and you'll recommend one."
+                    ),
+                })
+
+        messages = [
+            {"role": "system", "content": core.CONVO_PROMPT},
+            *extra_system,
+            *st.session_state.conversation[-18:],
+        ]
+        response = st.session_state.llm.invoke(messages)
+        return response.content
 
 
-def run_publish() -> None:
+def run_publish(payment_reference: str | None = None) -> None:
     """Build the site and deploy (new site or in-place update)."""
     proj = _s("active_project")
-    user = _s("auth_user")
+    ptype = _s("project_type", "business")
+    template_id = _s("selected_template_id")
 
     try:
-        st.session_state.status = "⚙️ Step 1/4: Extracting business details…"
-        transcript = get_user_transcript()
-        website_json = core.extract_website_json(transcript)
+        if ptype == "student_portfolio":
+            st.session_state.status = "Step 1/3: Preparing portfolio data..."
+            data = _s("portfolio_data") or {}
+            proj_data = (proj or {}).get("site_data") or {}
+            merged = {**proj_data, **data, "project_type": "student_portfolio"}
+            template_id = template_id or recommend_portfolio_template(merged)
+            _set("selected_template_id", template_id)
 
-        # If editing an existing project, merge new data over stored data
-        if proj and proj.get("site_data"):
-            merged = {**proj["site_data"], **website_json}
-            website_json = merged
+            # Persist
+            if _is_saved_project(proj):
+                mdb.update_project(proj["project_id"], proj["user_id"], {"site_data": merged, "project_type": "student_portfolio"})
+                proj = mdb.get_project(proj["project_id"], proj["user_id"])
+                st.session_state.active_project = proj
+            elif proj:
+                proj["site_data"] = merged
+                proj["project_type"] = "student_portfolio"
+                proj["template_id"] = template_id
 
-        st.session_state.status = "🪄 Step 2/4: Generating detailed site content…"
-        website_json = combine_json(website_json)
+            st.session_state.status = "Step 2/3: Rendering portfolio template..."
+            output_dir = render_page(
+                merged,
+                output_dir="site_output",
+                strategy="smart",
+                template_id=template_id,
+                project_type="student_portfolio",
+                resume_pdf=_s("resume_pdf_bytes"),
+            )
+        else:
+            st.session_state.status = "Step 1/4: Extracting business details..."
+            transcript = get_user_transcript()
+            website_json = core.extract_website_json(transcript)
 
-        # Persist extracted + enriched data
-        if _is_saved_project(proj):
-            mdb.update_project(proj["project_id"], proj["user_id"], {"site_data": website_json})
-            # refresh local copy
-            proj = mdb.get_project(proj["project_id"], proj["user_id"])
-            st.session_state.active_project = proj
+            # Merge new data over stored data
+            if proj and proj.get("site_data"):
+                merged = {**proj["site_data"], **website_json}
+                website_json = merged
 
-        st.session_state.status = "🎨 Step 3/4: Rendering template…"
-        output_dir = render_page(website_json, output_dir="site_output", strategy="smart")
+            st.session_state.status = "Step 2/4: Generating detailed site content..."
+            website_json = combine_json(website_json)
+            website_json["project_type"] = "business"
+            if template_id is None:
+                chosen_path = choose_template(website_json, index=0, strategy="smart")
+                match = re.search(r"template(\d+)", os.path.basename(os.path.dirname(chosen_path)))
+                if match is None:
+                    raise ValueError(f"Could not determine template ID from {chosen_path!r}.")
+                template_id = int(match.group(1))
+                _set("selected_template_id", template_id)
 
-        st.session_state.status = "🚀 Step 4/4: Deploying…"
+            if _is_saved_project(proj):
+                mdb.update_project(proj["project_id"], proj["user_id"], {"site_data": website_json})
+                proj = mdb.get_project(proj["project_id"], proj["user_id"])
+                st.session_state.active_project = proj
+            elif proj:
+                proj["site_data"] = website_json
+                proj["project_type"] = "business"
+                proj["template_id"] = template_id
 
-        # Decide: new site or in-place update?
+            st.session_state.status = "Step 3/4: Rendering template..."
+            output_dir = render_page(
+                website_json,
+                output_dir="site_output",
+                strategy="smart",
+                template_id=template_id,
+                project_type="business",
+            )
+
+        step_deploy = "Step 3/3" if ptype == "student_portfolio" else "Step 4/4"
+        st.session_state.status = f"{step_deploy}: Deploying..."
+
+        site_name = (
+            (_s("portfolio_data") or {}).get("name")
+            or ((proj or {}).get("site_data") or {}).get("business_name")
+            or ""
+        )
+
         existing_netlify_id = (proj or {}).get("deployment", {}).get("netlify_site_id", "")
 
         if existing_netlify_id:
             live_url = deploy_to_existing_site(existing_netlify_id, output_dir)
             action_word = "updated"
-            # Refresh deployment record
             if _is_saved_project(proj):
                 mdb.set_project_deployment(
                     proj["project_id"], proj["user_id"], live_url, existing_netlify_id
                 )
         else:
-            live_url, netlify_site_id = deploy_site(
-                output_dir, business_name=website_json.get("business_name")
-            )
+            live_url, netlify_site_id = deploy_site(output_dir, business_name=site_name)
             action_word = "published"
             if _is_saved_project(proj):
                 mdb.set_project_deployment(
                     proj["project_id"], proj["user_id"], live_url, netlify_site_id
                 )
+            else:
+                existing_netlify_id = netlify_site_id
+
+        if payment_reference and not live_url.startswith("Local preview"):
+            mdb.complete_publish_payment(
+                payment_reference, _s("auth_user")["user_id"]
+            )
+
+        if proj and not _is_saved_project(proj):
+            proj.setdefault("deployment", {})
+            proj["deployment"].update({
+                "live_url": live_url,
+                "netlify_site_id": existing_netlify_id,
+                "is_published": True,
+                "updated_in_place": True,
+            })
+            proj["template_id"] = template_id
+            proj["project_type"] = ptype
+
+        # Persist template_id on saved project
+        if _is_saved_project(proj) and template_id:
+            mdb.update_project(proj["project_id"], proj["user_id"], {"template_id": template_id})
+            st.session_state.active_project["template_id"] = template_id
 
         st.session_state.publish_url = live_url
 
         if live_url.startswith("Local preview"):
-            message = f"🛠️ Your site was generated locally.\n{live_url}"
+            message = f"Your site was generated locally.\n{live_url}"
         else:
-            message = f"🎉 Your website has been {action_word}!\n{live_url}"
+            message = f"Your website has been {action_word}!\n{live_url}"
 
         st.session_state.chat_history.append(("assistant", message))
 
     except Exception as exc:
         st.session_state.last_error = str(exc)
-        message = f"❌ Sorry, something went wrong:\n{exc}"
+        message = f"Sorry, something went wrong:\n{exc}"
         st.session_state.chat_history.append(("assistant", message))
     finally:
         st.session_state.status = ""
@@ -317,6 +601,14 @@ def handle_user_input(user_text: str) -> None:
     if not user_text:
         return
 
+    # Handle template selection by number while pending
+    if _s("template_selection_pending"):
+        m = re.fullmatch(r"\s*(\d+)\s*", user_text)
+        if m:
+            tid = int(m.group(1))
+            _select_template(tid)
+            return
+
     if st.session_state.get("publish_confirmation_pending"):
         positive = {"yes", "yeah", "yep", "confirm", "confirmed", "go ahead", "do it", "publish it"}
         negative = {"no", "nope", "cancel", "stop", "not now"}
@@ -326,8 +618,47 @@ def handle_user_input(user_text: str) -> None:
         if normalized in positive:
             st.session_state.publish_confirmation_pending = False
             st.session_state.voice_call_mode = False
-            st.session_state.chat_history.append(("assistant", "🚀 Working on your site now…"))
-            run_publish()
+            proj = _s("active_project") or {}
+            if _is_authenticated() and _is_saved_project(proj):
+                user_id = _s("auth_user")["user_id"]
+                paid_payment = mdb.get_paid_publish_payment(
+                    user_id, proj["project_id"]
+                )
+                if paid_payment:
+                    st.session_state.chat_history.append(
+                        ("assistant", "Payment already verified. Publishing your site now...")
+                    )
+                    run_publish(paid_payment["reference_id"])
+                else:
+                    try:
+                        payment = mdb.get_pending_publish_payment(
+                            user_id, proj["project_id"]
+                        )
+                        if not payment:
+                            payment = payments.create_publish_payment_link(
+                                user_id, proj["project_id"]
+                            )
+                        st.session_state.chat_history.append((
+                            "assistant",
+                            "Pay **₹9** to publish or update this website, then return here: "
+                            f"[Complete payment]({payment['short_url']})",
+                        ))
+                    except Exception as exc:
+                        st.session_state.last_error = str(exc)
+                        st.session_state.chat_history.append(
+                            ("assistant", f"Could not start payment: {exc}")
+                        )
+            elif _is_authenticated():
+                st.session_state.chat_history.append((
+                    "assistant",
+                    "Save this project to your account before publishing. Open the dashboard "
+                    "and choose **Save guest project**, then publish it from there.",
+                ))
+            else:
+                st.session_state.chat_history.append(
+                    ("assistant", "Working on your site now...")
+                )
+                run_publish()
             return
         if normalized in negative:
             st.session_state.publish_confirmation_pending = False
@@ -335,11 +666,40 @@ def handle_user_input(user_text: str) -> None:
             st.session_state.chat_history.append(("assistant", response))
             st.session_state.conversation.append({"role": "assistant", "content": response})
             return
+        response = "Please answer yes to publish or no to keep editing."
+        st.session_state.chat_history.append(("assistant", response))
+        st.session_state.conversation.append({"role": "assistant", "content": response})
+        return
 
     st.session_state.chat_history.append(("user", user_text))
     st.session_state.conversation.append({"role": "user", "content": user_text})
 
     if any(trigger in user_text.lower() for trigger in PUBLISH_TRIGGERS):
+        other_details = re.sub(
+            r"\b(?:publish|generate|go ahead|launch|create site|update site)\b",
+            "",
+            user_text,
+            flags=re.IGNORECASE,
+        ).strip(" .,!?:;")
+        if other_details or len(get_user_transcript()) > 1:
+            try:
+                bot_text = run_bot_reply()
+            except Exception as exc:
+                bot_text = f"Chat2Site error: {exc}"
+                st.session_state.last_error = str(exc)
+            st.session_state.chat_history.append(("assistant", bot_text))
+            st.session_state.conversation.append({"role": "assistant", "content": bot_text})
+
+            proj = _s("active_project") or {}
+            site_data = proj.get("site_data") or {}
+            is_ready = (
+                portfolio.is_portfolio_data_complete(_s("portfolio_data", {}))
+                if _s("project_type") == "student_portfolio"
+                else core.is_website_data_complete(site_data)
+            )
+            if not is_ready:
+                return
+
         response = "Are you sure you want to publish?"
         st.session_state.publish_confirmation_pending = True
         st.session_state.chat_history.append(("assistant", response))
@@ -349,7 +709,7 @@ def handle_user_input(user_text: str) -> None:
     try:
         bot_text = run_bot_reply()
     except Exception as exc:
-        bot_text = f"❌ Chat2Site error: {exc}"
+        bot_text = f"Chat2Site error: {exc}"
         st.session_state.last_error = str(exc)
 
     st.session_state.chat_history.append(("assistant", bot_text))
@@ -357,12 +717,187 @@ def handle_user_input(user_text: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Upload handlers
+# ---------------------------------------------------------------------------
+
+def _handle_resume_upload(uploaded_file) -> None:
+    """Process a PDF resume upload."""
+    if _s("resume_processed"):
+        return
+    text, err = portfolio.validate_and_extract_pdf(uploaded_file)
+    if err:
+        st.session_state.chat_history.append(("assistant", f"Error: {err}"))
+        st.session_state.conversation.append({"role": "assistant", "content": f"Error: {err}"})
+        return
+
+    proj = _s("active_project")
+    try:
+        pd_data = portfolio.extract_portfolio_json([text], st.session_state.llm)
+        pd_data = _merge_portfolio_data(_s("portfolio_data", {}), pd_data)
+        if _is_saved_project(proj):
+            mdb.update_project(proj["project_id"], proj["user_id"], {
+                "site_data": pd_data,
+                "project_type": "student_portfolio",
+                "template_id": None,
+            })
+    except Exception as exc:
+        message = f"Resume extraction failed: {exc}. The PDF was not marked as processed; please retry or enter your details in chat."
+        st.session_state.last_error = message
+        st.session_state.chat_history.append(("assistant", message))
+        st.session_state.conversation.append({"role": "assistant", "content": message})
+        return
+
+    _set("project_type", "student_portfolio")
+    _set("selected_template_id", None)
+    _set("template_selection_pending", True)
+    _set("portfolio_data", pd_data)
+    _set("resume_processed", True)
+    _set("resume_pdf_bytes", uploaded_file.getvalue())
+    if _is_saved_project(proj):
+        st.session_state.active_project["site_data"] = pd_data
+        st.session_state.active_project["project_type"] = "student_portfolio"
+        st.session_state.active_project["template_id"] = None
+    elif proj:
+        proj["site_data"] = pd_data
+        proj["project_type"] = "student_portfolio"
+        proj["template_id"] = None
+
+    notice = "Resume received. I extracted the details below."
+    st.session_state.chat_history.append(("assistant", notice))
+
+    # Build summary for user
+    name = pd_data.get("name", "")
+    title = pd_data.get("title", "")
+    skills = pd_data.get("skills", [])
+    education = pd_data.get("education", [])
+    experience = pd_data.get("experience", [])
+    projects = pd_data.get("projects", [])
+    certifications = pd_data.get("certifications", [])
+    awards = pd_data.get("awards", [])
+    spoken_languages = pd_data.get("spoken_languages", [])
+    summary_lines = ["Here's what I found in your resume:"]
+    if name:
+        summary_lines.append(f"- **Name:** {name}")
+    if title:
+        summary_lines.append(f"- **Title:** {title}")
+    contact = [
+        value for value in (
+            pd_data.get("location", ""),
+            pd_data.get("email", ""),
+            pd_data.get("phone", ""),
+        ) if value
+    ]
+    if contact:
+        summary_lines.append(f"- **Contact:** {' | '.join(contact)}")
+    profiles = [
+        f"{label}: {pd_data[field]}"
+        for field, label in (
+            ("linkedin", "LinkedIn"),
+            ("github", "GitHub"),
+            ("leetcode", "LeetCode"),
+            ("website", "Website"),
+        )
+        if pd_data.get(field)
+    ]
+    if profiles:
+        summary_lines.append(f"- **Profiles:** {' | '.join(profiles)}")
+    if skills:
+        summary_lines.append(f"- **Skills:** {', '.join(skills)}")
+    if education:
+        education_summaries = []
+        for item in education:
+            qualification = " ".join(
+                str(value) for value in (item.get("degree", ""), item.get("field", "")) if value
+            )
+            description = " — ".join(
+                str(value) for value in (item.get("institution", ""), qualification) if value
+            )
+            if description:
+                education_summaries.append(description)
+        if education_summaries:
+            summary_lines.append(f"- **Education:** {', '.join(education_summaries)}")
+    if experience:
+        experience_summaries = []
+        for item in experience:
+            position = " — ".join(
+                str(value) for value in (item.get("role", ""), item.get("company", "")) if value
+            )
+            if item.get("duration"):
+                position = " — ".join(str(value) for value in (position, item["duration"]) if value)
+            if item.get("description"):
+                position = " — ".join(str(value) for value in (position, item["description"]) if value)
+            if position:
+                experience_summaries.append(position)
+        if experience_summaries:
+            summary_lines.append(f"- **Experience:** {', '.join(experience_summaries)}")
+    if projects:
+        project_summaries = []
+        for project in projects:
+            name_and_tech = " — ".join(
+                str(value) for value in (
+                    project.get("name", ""),
+                    ", ".join(str(item) for item in project.get("tech", [])),
+                    project.get("url", ""),
+                    project.get("description", ""),
+                ) if value
+            )
+            if name_and_tech:
+                project_summaries.append(name_and_tech)
+        if project_summaries:
+            summary_lines.append(f"- **Projects:** {'; '.join(project_summaries)}")
+    if certifications:
+        summary_lines.append(
+            f"- **Certifications:** {', '.join(str(item) for item in certifications)}"
+        )
+    if awards:
+        summary_lines.append(f"- **Awards:** {', '.join(str(item) for item in awards)}")
+    if spoken_languages:
+        summary_lines.append(f"- **Languages:** {', '.join(spoken_languages)}")
+
+    missing = []
+    if not pd_data.get("name"):
+        missing.append("your name")
+    if not pd_data.get("title"):
+        missing.append("your role or field of study")
+    if not any(pd_data.get(key) for key in ("skills", "education", "projects")):
+        missing.append("at least one skill, education entry, or project")
+    if not pd_data.get("bio"):
+        missing.append("a short bio")
+    if not pd_data.get("email"):
+        missing.append("your email")
+
+    summary_lines.append("")
+    ready = portfolio.is_portfolio_data_complete(pd_data)
+    _set("template_selection_pending", ready)
+    if missing and not ready:
+        summary_lines.append(f"To continue, could you share {' and '.join(missing)}?")
+    elif missing:
+        summary_lines.append(
+            f"Your template cards are ready. If you'd like, also share {' and '.join(missing)}."
+        )
+    else:
+        summary_lines.append("Choose a portfolio template below, or say 'publish' and I'll pick one for you.")
+
+    summary = "\n".join(summary_lines)
+    st.session_state.chat_history.append(("assistant", summary))
+    st.session_state.conversation.append({"role": "assistant", "content": summary})
+
+
+# ---------------------------------------------------------------------------
 # UI Screens
 # ---------------------------------------------------------------------------
 
 def screen_login():
-    """Phone number input screen."""
-    st.markdown("## 📱 Login with your phone number")
+    """Google and phone-number login options."""
+    st.markdown("## Sign in to save your projects")
+    st.button(
+        "Continue with Google",
+        key="btn_google_login",
+        width="stretch",
+        on_click=st.login,
+    )
+    st.divider()
+    st.markdown("### Or log in with your phone number")
     st.markdown("Enter your phone number to receive a one-time password (OTP).")
 
     phone = st.text_input(
@@ -373,7 +908,7 @@ def screen_login():
 
     col1, col2 = st.columns([1, 3])
     with col1:
-        send_clicked = st.button("Send OTP", key="btn_send_otp", use_container_width=True)
+        send_clicked = st.button("Send OTP", key="btn_send_otp", width="stretch")
 
     if send_clicked:
         phone = phone.strip()
@@ -381,7 +916,7 @@ def screen_login():
             st.error("Please enter a valid phone number starting with + and country code.")
             return
 
-        with st.spinner("Sending OTP…"):
+        with st.spinner("Sending OTP..."):
             result = auth.send_otp(phone)
 
         if result["ok"]:
@@ -403,13 +938,13 @@ def screen_otp():
     phone = _s("auth_phone", "")
     delivery = _s("auth_otp_delivery", "")
 
-    st.markdown(f"## 🔐 Enter the OTP sent to `{phone}`")
+    st.markdown(f"## Enter the OTP sent to `{phone}`")
 
     if delivery == "sms":
-        st.info("✅ OTP sent via SMS. Please check your phone messages.")
+        st.info("OTP sent via SMS. Please check your phone messages.")
     elif delivery == "console":
         st.warning(
-            "⚠️ Twilio SMS is not configured. "
+            "Twilio SMS is not configured. "
             "The OTP was printed to the **server console** for testing."
         )
     else:
@@ -419,9 +954,9 @@ def screen_otp():
 
     col1, col2, col3 = st.columns([1, 1, 3])
     with col1:
-        verify_clicked = st.button("Verify", key="btn_verify_otp", use_container_width=True)
+        verify_clicked = st.button("Verify", key="btn_verify_otp", width="stretch")
     with col2:
-        back_clicked = st.button("← Back", key="btn_otp_back", use_container_width=True)
+        back_clicked = st.button("Back", key="btn_otp_back", width="stretch")
 
     if back_clicked:
         _set("auth_phase", "login")
@@ -443,6 +978,7 @@ def screen_otp():
             if guest_project and not guest_project.get("user_id"):
                 _set("pending_guest_project", guest_project)
             _set("auth_user", user)
+            _set("auth_provider", "phone")
             _set("auth_error", "")
             _set("auth_phase", "dashboard")
             st.rerun()
@@ -461,21 +997,35 @@ def screen_dashboard():
         st.rerun()
         return
 
-    st.markdown(f"## 🏠 Welcome back, `{user['phone_number']}`")
+    display_name = (
+        user.get("display_name")
+        or user.get("email")
+        or user.get("phone_number")
+        or "there"
+    )
+    st.markdown("## Welcome back")
+    st.write(display_name)
     st.markdown("Your saved projects:")
 
     pending_guest = _s("pending_guest_project")
     if pending_guest:
         st.info("You have an unsaved guest project from before login.")
         if st.button("Save guest project", key="btn_save_guest_project"):
-            saved_project = mdb.create_project(
-                user_id=user["user_id"],
-                project_name=pending_guest.get("project_name", "Guest Project"),
-                site_data=pending_guest.get("site_data") or {},
-            )
-            _set("pending_guest_project", None)
-            _start_chat_for_project(saved_project)
-            st.rerun()
+            try:
+                saved_project = mdb.create_project(
+                    user_id=user["user_id"],
+                    project_name=pending_guest.get("project_name", "Guest Project"),
+                    site_data=pending_guest.get("site_data") or {},
+                    project_type=pending_guest.get("project_type", "business"),
+                    template_id=pending_guest.get("template_id"),
+                    deployment=pending_guest.get("deployment"),
+                )
+            except Exception as exc:
+                st.error(f"Could not save the guest project: {exc}")
+            else:
+                _set("pending_guest_project", None)
+                _start_chat_for_project(saved_project)
+                st.rerun()
 
     projects = mdb.get_projects_by_user(user["user_id"])
 
@@ -484,43 +1034,64 @@ def screen_dashboard():
             with st.container(border=True):
                 col1, col2, col3 = st.columns([4, 2, 1])
                 with col1:
-                    st.markdown(f"### 📁 {proj['project_name']}")
+                    ptype = proj.get("project_type", "business")
+                    ptype_badge = "Portfolio" if ptype == "student_portfolio" else "Business"
+                    st.markdown(f"### {proj['project_name']} ({ptype_badge})")
                     created = proj.get("created_at", "")
                     updated = proj.get("updated_at", "")
-                    status_badge = "🟢 Published" if proj.get("deployment", {}).get("is_published") else "🔵 Draft"
+                    status_badge = "Published" if proj.get("deployment", {}).get("is_published") else "Draft"
+                    tmpl_id = proj.get("template_id")
+                    tmpl_badge = f"  |  Template #{tmpl_id}" if tmpl_id else ""
                     st.caption(
-                        f"{status_badge}  •  Created: {_fmt_date(created)}  •  Updated: {_fmt_date(updated)}  •  v{proj.get('version', 1)}"
+                        f"{status_badge}  |  Created: {_fmt_date(created)}  |  Updated: {_fmt_date(updated)}  |  v{proj.get('version', 1)}{tmpl_badge}"
                     )
                     live_url = proj.get("deployment", {}).get("live_url", "")
                     if live_url and not live_url.startswith("Local"):
-                        st.markdown(f"🔗 [{live_url}]({live_url})")
+                        st.markdown(f"[{live_url}]({live_url})")
 
                 with col2:
-                    if st.button("✏️ Edit / Open", key=f"open_{proj['project_id']}", use_container_width=True):
+                    if st.button("Edit / Open", key=f"open_{proj['project_id']}", width="stretch"):
                         _start_chat_for_project(proj)
                         st.rerun()
 
                 with col3:
-                    if st.button("🗑️", key=f"del_{proj['project_id']}", help="Delete this project"):
+                    if st.button("Delete", key=f"del_{proj['project_id']}", help="Delete this project"):
                         mdb.delete_project(proj["project_id"], user["user_id"])
                         st.rerun()
     else:
-        st.info("You don't have any projects yet. Create one below! 👇")
+        st.info("You don't have any projects yet. Create one below!")
 
     st.divider()
-    st.markdown("### ➕ Create a new project")
+    st.markdown("### Create a new project")
 
     new_name = st.text_input("Project name", key="new_project_name", placeholder="e.g. My Bakery Website")
-    if st.button("🚀 Start building", key="btn_new_project", use_container_width=False):
-        name = new_name.strip() or "Untitled Project"
-        new_proj = mdb.create_project(user_id=user["user_id"], project_name=name)
-        _start_chat_for_project(new_proj)
-        st.rerun()
+
+    col_bus, col_port = st.columns(2)
+    with col_bus:
+        if st.button("Business website", key="btn_new_business", width="stretch"):
+            name = new_name.strip() or "Untitled Business Site"
+            new_proj = mdb.create_project(
+                user_id=user["user_id"],
+                project_name=name,
+                project_type="business",
+            )
+            _start_chat_for_project(new_proj)
+            st.rerun()
+    with col_port:
+        if st.button("Student portfolio", key="btn_new_portfolio", width="stretch"):
+            name = new_name.strip() or "My Portfolio"
+            new_proj = mdb.create_project(
+                user_id=user["user_id"],
+                project_name=name,
+                project_type="student_portfolio",
+            )
+            _start_chat_for_project(new_proj)
+            st.rerun()
 
 
 def _fmt_date(dt) -> str:
     if not dt:
-        return "–"
+        return "-"
     try:
         return dt.strftime("%d %b %Y, %H:%M")
     except Exception:
@@ -584,17 +1155,25 @@ def _render_chat_sidebar(proj: dict) -> None:
     sidebar = st.sidebar
     sidebar.header("Project")
     sidebar.write(f"**{proj['project_name']}**")
+
+    ptype = _s("project_type", proj.get("project_type", "business"))
+    ptype_label = "Portfolio" if ptype == "student_portfolio" else "Business"
     sidebar.caption(
-        f"v{proj.get('version', 1)}  •  "
-        + ("🟢 Published" if proj.get("deployment", {}).get("is_published") else "🔵 Draft")
+        f"{ptype_label}  |  v{proj.get('version', 1)}  |  "
+        + ("Published" if proj.get("deployment", {}).get("is_published") else "Draft")
     )
+
+    tid = _s("selected_template_id")
+    if tid:
+        t = get_template(tid)
+        sidebar.caption(f"Template: #{tid} {t['name'] if t else ''}")
 
     if not _is_authenticated():
         sidebar.info("Guest mode: log in to save this project.")
 
     live_url = proj.get("deployment", {}).get("live_url", "")
     if live_url and not live_url.startswith("Local"):
-        sidebar.markdown(f"🔗 [View live site]({live_url})")
+        sidebar.markdown(f"[View live site]({live_url})")
 
     if _s("publish_url"):
         sidebar.success("Site deployed!")
@@ -606,39 +1185,36 @@ def _render_chat_sidebar(proj: dict) -> None:
         sidebar.error(_s("voice_error"))
 
     sidebar.divider()
-    voice_label = "◉ End voice call" if _s("voice_call_mode") else "◉ Voice call"
-    if sidebar.button(voice_label, key="btn_voice_call", use_container_width=True):
+    voice_label = "End voice call" if _s("voice_call_mode") else "Voice call"
+    if sidebar.button(voice_label, key="btn_voice_call", width="stretch"):
         st.session_state.voice_call_mode = not st.session_state.get("voice_call_mode", False)
         st.session_state.voice_error = ""
         st.session_state.voice_last_audio = None
         st.session_state.voice_last_recording_id = ""
         st.rerun()
 
-    if _is_authenticated() and sidebar.button("📋 Dashboard", key="btn_dash", use_container_width=True):
+    if _is_authenticated() and sidebar.button("Dashboard", key="btn_dash", width="stretch"):
         _reset_chat()
         _set("auth_phase", "dashboard")
         st.rerun()
 
-    if sidebar.button("🔄 Restart chat", key="btn_restart", use_container_width=True):
+    if sidebar.button("Restart chat", key="btn_restart", width="stretch"):
         _reset_chat()
         _start_chat_for_project(proj)
         st.rerun()
 
-    if sidebar.button("🚀 Publish now", key="btn_publish_sidebar", use_container_width=True):
+    if sidebar.button("Publish now", key="btn_publish_sidebar", width="stretch"):
         handle_user_input("publish")
         st.rerun()
 
     sidebar.divider()
-    if _is_authenticated() and sidebar.button("🚪 Logout", key="btn_logout", use_container_width=True):
-        for key in list(st.session_state.keys()):
-            del st.session_state[key]
-        st.rerun()
+    if _is_authenticated() and sidebar.button("Logout", key="btn_logout", width="stretch"):
+        _logout()
 
 
 def screen_chat():
     """Main website-building chat screen."""
     proj = _s("active_project")
-    user = _s("auth_user")
 
     if not proj:
         _ensure_guest_project()
@@ -663,21 +1239,95 @@ def screen_chat():
         _render_voice_call()
         return
 
-    # ── Main area ─────────────────────────────────────────────────────────────
-    st.markdown(f"## ✏️ {proj['project_name']}")
+    # Main area
+    ptype = _s("project_type", "business")
+    ptype_label = "Portfolio" if ptype == "student_portfolio" else "Business"
+    st.markdown(f"## {proj['project_name']} ({ptype_label})")
 
     if _s("status"):
         st.info(_s("status"))
 
+    # Upload controls
+    with st.expander("Upload files", expanded=not _s("resume_processed")):
+        st.markdown("**Resume (PDF)** - for student portfolio")
+        resume_file = st.file_uploader(
+            "Upload PDF resume",
+            type=["pdf"],
+            key="resume_uploader",
+            label_visibility="collapsed",
+            help="Upload your PDF resume to auto-fill your portfolio details.",
+        )
+        if resume_file:
+            if _s("resume_processed"):
+                st.success("Resume already processed.")
+            elif st.button("Process Resume", key="btn_process_resume"):
+                _handle_resume_upload(resume_file)
+                st.rerun()
+
+    # Chat form
     with st.form(key="chat_form", clear_on_submit=True):
         user_input = st.text_input("Your message", value="", key="user_input_field")
         submit = st.form_submit_button("Send")
         if submit and user_input:
             handle_user_input(user_input)
 
+    # Template cards (shown when pending)
+    if _s("template_selection_pending"):
+        st.divider()
+        _render_template_cards(_s("project_type", "business"))
+
     st.divider()
     for role, text in st.session_state.chat_history:
         format_message(role, text)
+
+
+def _handle_razorpay_callback() -> None:
+    """Validate a Razorpay redirect before allowing its publish to proceed."""
+    callback_keys = (
+        "razorpay_payment_id",
+        "razorpay_payment_link_id",
+        "razorpay_payment_link_reference_id",
+        "razorpay_payment_link_status",
+        "razorpay_signature",
+    )
+    if not any(key in st.query_params for key in callback_keys):
+        return
+
+    if not _is_authenticated():
+        st.warning("Log in to the account that started this payment to continue publishing.")
+        return
+
+    callback = {key: st.query_params.get(key, "") for key in callback_keys}
+    try:
+        payment = payments.verify_publish_callback(
+            callback, _s("auth_user")["user_id"]
+        )
+    except Exception as exc:
+        st.query_params.clear()
+        st.error(f"Could not verify the Razorpay payment: {exc}")
+        return
+
+    st.query_params.clear()
+    if payment.get("status") == "completed":
+        st.success("This payment was already used to publish the website.")
+        return
+    if not payment.get("callback_just_verified"):
+        st.info(
+            "Payment was already verified. Confirm publishing from the project to retry "
+            "without another charge."
+        )
+        return
+
+    project = _s("active_project") or {}
+    if project.get("project_id") != payment.get("project_id"):
+        st.success(
+            "Payment verified. Open the project you paid to publish, then confirm "
+            "publishing to continue without another charge."
+        )
+        return
+
+    st.success("₹9 payment verified. Publishing your website now.")
+    run_publish(payment["reference_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -693,9 +1343,11 @@ def main() -> None:
     )
 
     _init_auth_state()
+    _sync_google_auth()
 
     _init_project_state()
     _ensure_guest_project()
+    _handle_razorpay_callback()
     phase = _s("auth_phase", "chat")
 
     if phase == "dashboard":

@@ -4,8 +4,9 @@ langchain-groq
 python-dotenv
 jinja2
 requests
-streamlit>=1.41.0
+streamlit[auth]>=1.49.0
 pymongo
 twilio
 groq
 edge-tts
+pypdf

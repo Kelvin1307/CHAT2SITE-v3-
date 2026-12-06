@@ -25,11 +25,15 @@ Usage
 """
 
 import argparse
+import html
 import json
 import os
 import random
+import re
 import sys
 from typing import Optional, Union
+from urllib.parse import urlparse
+from html.parser import HTMLParser
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -383,12 +387,12 @@ def render_record(record: dict, template_path: str) -> str:
             "cta": {"text": "Get Started", "link": "#contact"}
         },
         "about": {
-            "title": "Why Choose Us",
-            "description": f"We are a leading provider in {context.get('city', 'your area')}.",
-            "features": ["Exceptional Quality", "Professional Team", "Proven Track Record"]
+            "title": "About Us",
+            "description": "",
+            "features": []
         },
         "footer": {
-            "about": f"Leading {context.get('business_type', 'business')} in {context.get('city', 'your area')}.",
+            "about": "",
             "social": []
         }
     }
@@ -400,7 +404,170 @@ def render_record(record: dict, template_path: str) -> str:
             merged.update(context[key])
             context[key] = merged
 
-    return tmpl.render(**context)
+    context = _sanitize_context_links(context)
+    rendered = tmpl.render(**context)
+    return _sanitize_business_html(rendered, context)
+
+
+def _safe_business_href(value: str) -> bool:
+    value = (value or "").strip()
+    if re.fullmatch(r"#[A-Za-z][A-Za-z0-9_:-]*", value):
+        return True
+
+    parsed = urlparse(value)
+    if parsed.scheme in {"http", "https"}:
+        return bool(parsed.netloc)
+    if parsed.scheme == "mailto":
+        return bool(parsed.path and "@" in parsed.path)
+    if parsed.scheme == "tel":
+        return bool(re.fullmatch(r"tel:[+0-9(). -]+", value, re.IGNORECASE))
+    return False
+
+
+def _safe_external_url(value: str) -> bool:
+    parsed = urlparse((value or "").strip())
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _sanitize_context_links(value):
+    if isinstance(value, dict):
+        sanitized = {}
+        for key, item in value.items():
+            normalized_key = str(key).lower()
+            if (
+                normalized_key in {"url", "linkedin", "github", "leetcode", "website"}
+                or normalized_key.endswith("_url")
+            ):
+                sanitized[key] = item if isinstance(item, str) and _safe_external_url(item) else ""
+            elif normalized_key in {"link", "href"}:
+                sanitized[key] = item if isinstance(item, str) and _safe_business_href(item) else ""
+            else:
+                sanitized[key] = _sanitize_context_links(item)
+        return sanitized
+    if isinstance(value, list):
+        return [_sanitize_context_links(item) for item in value]
+    return value
+
+
+class _HtmlLinkSanitizer(HTMLParser):
+    def __init__(self, valid_ids=None):
+        super().__init__(convert_charrefs=False)
+        self.output = []
+        self.valid_ids = valid_ids
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "a":
+            href = values.get("href", "")
+            is_missing_fragment = (
+                self.valid_ids is not None
+                and href.startswith("#")
+                and href[1:] not in self.valid_ids
+            )
+            if not _safe_business_href(href) or is_missing_fragment:
+                safe_attrs = [
+                    (name, value) for name, value in attrs if name.lower() != "href"
+                ]
+                rendered_attrs = "".join(
+                    f" {name}" if value is None
+                    else f' {name}="{html.escape(str(value), quote=True)}"'
+                    for name, value in safe_attrs
+                )
+                self.output.append(f"<{tag}{rendered_attrs}>")
+                return
+        if (
+            tag == "link"
+            and (values.get("rel") or "").lower() == "canonical"
+            and not _safe_business_href(values.get("href", ""))
+        ):
+            return
+        self.output.append(self.get_starttag_text())
+
+    def handle_startendtag(self, tag, attrs):
+        self.output.append(self.get_starttag_text())
+
+    def handle_endtag(self, tag):
+        self.output.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        self.output.append(data)
+
+    def handle_entityref(self, name):
+        self.output.append(f"&{name};")
+
+    def handle_charref(self, name):
+        self.output.append(f"&#{name};")
+
+    def handle_comment(self, data):
+        self.output.append(f"<!--{data}-->")
+
+    def handle_decl(self, decl):
+        self.output.append(f"<!{decl}>")
+
+
+def _sanitize_business_html(rendered: str, context: dict) -> str:
+    """Preserve template content while removing unsafe or dead link targets."""
+    is_portfolio = context.get("project_type") == "student_portfolio"
+    project_data = context.get("projects") or []
+    if not is_portfolio and not isinstance(project_data, list):
+        raise ValueError("Business project data must be a list.")
+
+    sanitizer = _HtmlLinkSanitizer()
+    sanitizer.feed(rendered)
+    sanitizer.close()
+    cleaned = "".join(sanitizer.output)
+    if project_data and not is_portfolio:
+        cleaned = _append_business_projects(cleaned, project_data)
+    id_collector = _HtmlIdCollector()
+    id_collector.feed(cleaned)
+    id_collector.close()
+    link_sanitizer = _HtmlLinkSanitizer(valid_ids=id_collector.ids)
+    link_sanitizer.feed(cleaned)
+    link_sanitizer.close()
+    return "".join(link_sanitizer.output)
+
+
+class _HtmlIdCollector(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.ids = set()
+
+    def handle_starttag(self, tag, attrs):
+        element_id = dict(attrs).get("id")
+        if element_id:
+            self.ids.add(element_id)
+
+
+def _append_business_projects(rendered: str, projects: list) -> str:
+    cards = []
+    for project in projects:
+        if not isinstance(project, dict):
+            raise ValueError("Every business project must be an object.")
+        name = str(project.get("name") or "").strip()
+        description = str(project.get("description") or "").strip()
+        url = str(project.get("url") or "").strip()
+        if not name:
+            continue
+        title = html.escape(name)
+        if url and _safe_business_href(url) and not url.startswith("#"):
+            title = f'<a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{title} ↗</a>'
+        detail = f"<p>{html.escape(description)}</p>" if description else ""
+        cards.append(f"<article><h3>{title}</h3>{detail}</article>")
+    if not cards:
+        return rendered
+    section = (
+        '<section id="highlights" class="user-projects" '
+        'style="max-width:1100px;margin:0 auto;padding:4rem 1.5rem;">'
+        '<h2>Selected work</h2><div class="user-project-grid" '
+        'style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;">'
+        + "".join(cards)
+        + "</div></section>"
+    )
+    if "</main>" in rendered:
+        return rendered.replace("</main>", section + "</main>", 1)
+    if "</body>" in rendered:
+        return rendered.replace("</body>", section + "</body>", 1)
+    return rendered + section
 
 
 def run(

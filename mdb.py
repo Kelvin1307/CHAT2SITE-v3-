@@ -4,10 +4,12 @@ import uuid
 from dotenv import load_dotenv
 import streamlit as st
 from pymongo import MongoClient, DESCENDING
+from pymongo.errors import DuplicateKeyError
 
 load_dotenv()
 
 _client = None
+_google_sub_index_ready = False
 
 
 # ---------------------------------------------------------------------------
@@ -128,6 +130,46 @@ def get_or_create_user(phone_number: str) -> dict:
     return user
 
 
+def get_or_create_google_user(google_sub: str, email: str | None, display_name: str | None) -> dict:
+    """Fetch or create a user for a verified Google OIDC subject."""
+    if not google_sub:
+        raise ValueError("Google user subject must not be empty.")
+
+    global _google_sub_index_ready
+    users = _users()
+    if not _google_sub_index_ready:
+        users.create_index("google_sub", unique=True, sparse=True)
+        _google_sub_index_ready = True
+
+    now = datetime.datetime.utcnow()
+    fields = {"last_login_at": now}
+    if email:
+        fields["email"] = email
+    if display_name:
+        fields["display_name"] = display_name
+
+    update = {
+        "$set": fields,
+        "$setOnInsert": {
+            "user_id": str(uuid.uuid4()),
+            "google_sub": google_sub,
+            "created_at": now,
+            "status": "active",
+        },
+    }
+
+    try:
+        users.update_one({"google_sub": google_sub}, update, upsert=True)
+    except DuplicateKeyError:
+        # Another session may have created this Google user at the same time.
+        users.update_one({"google_sub": google_sub}, {"$set": fields}, upsert=False)
+
+    user = users.find_one({"google_sub": google_sub})
+    if user is None:
+        raise RuntimeError("Google user record could not be loaded after sign-in.")
+    return user
+
+
 def update_last_login(user_id: str) -> None:
     """Stamp the last_login_at field to now."""
     _users().update_one(
@@ -207,22 +249,34 @@ def _projects():
     return get_database()["projects"]
 
 
-def create_project(user_id: str, project_name: str, site_data: dict | None = None) -> dict:
+def create_project(
+    user_id: str,
+    project_name: str,
+    site_data: dict | None = None,
+    project_type: str = "business",
+    template_id: int | None = None,
+    deployment: dict | None = None,
+) -> dict:
     """Create a new project record linked to a user and return it."""
+    if project_type not in {"business", "student_portfolio"}:
+        raise ValueError("project_type must be 'business' or 'student_portfolio'.")
     now = datetime.datetime.utcnow()
     doc = {
         "project_id": str(uuid.uuid4()),
         "user_id": user_id,
         "project_name": project_name,
+        "project_type": project_type,
         "status": "draft",
         "created_at": now,
         "updated_at": now,
         "site_data": site_data or {},
+        "template_id": template_id,
         "deployment": {
             "live_url": "",
             "netlify_site_id": "",
             "is_published": False,
             "updated_in_place": False,
+            **(deployment or {}),
         },
         "version": 1,
     }
@@ -275,6 +329,95 @@ def set_project_deployment(project_id: str, user_id: str, live_url: str, netlify
     )
 
 
+def _publish_payments():
+    return get_database()["publish_payments"]
+
+
+def create_publish_payment(
+    reference_id: str,
+    user_id: str,
+    project_id: str,
+    payment_link_id: str,
+    short_url: str,
+    amount_paise: int,
+) -> None:
+    """Persist the Razorpay link against the account and project that initiated it."""
+    now = datetime.datetime.utcnow()
+    _publish_payments().insert_one({
+        "reference_id": reference_id,
+        "user_id": user_id,
+        "project_id": project_id,
+        "payment_link_id": payment_link_id,
+        "short_url": short_url,
+        "amount_paise": amount_paise,
+        "status": "pending",
+        "created_at": now,
+        "expires_at": now + datetime.timedelta(minutes=30),
+    })
+
+
+def get_publish_payment(reference_id: str) -> dict | None:
+    return _publish_payments().find_one({"reference_id": reference_id})
+
+
+def get_paid_publish_payment(user_id: str, project_id: str) -> dict | None:
+    return _publish_payments().find_one(
+        {"user_id": user_id, "project_id": project_id, "status": "paid"},
+        sort=[("created_at", DESCENDING)],
+    )
+
+
+def get_pending_publish_payment(user_id: str, project_id: str) -> dict | None:
+    return _publish_payments().find_one(
+        {
+            "user_id": user_id,
+            "project_id": project_id,
+            "status": "pending",
+            "expires_at": {"$gt": datetime.datetime.utcnow()},
+        },
+        sort=[("created_at", DESCENDING)],
+    )
+
+
+def mark_publish_payment_paid(reference_id: str, user_id: str, payment_id: str) -> bool:
+    """Move a verified charge to paid without overwriting a completed payment."""
+    result = _publish_payments().update_one(
+        {
+            "reference_id": reference_id,
+            "user_id": user_id,
+            "status": "pending",
+        },
+        {
+            "$set": {
+                "status": "paid",
+                "payment_id": payment_id,
+                "paid_at": datetime.datetime.utcnow(),
+            }
+        },
+    )
+    return result.modified_count == 1
+
+
+def complete_publish_payment(reference_id: str, user_id: str) -> None:
+    """Mark a paid publish charge fulfilled after a successful deployment."""
+    _publish_payments().update_one(
+        {"reference_id": reference_id, "user_id": user_id, "status": "paid"},
+        {"$set": {"status": "completed", "completed_at": datetime.datetime.utcnow()}},
+    )
+
+
 def delete_project(project_id: str, user_id: str) -> None:
     """Hard-delete a project (admin / user action)."""
+    project = get_project(project_id, user_id)
+    if project is None:
+        return
+
+    # Clean up image assets saved by older versions of the app.
+    file_id = (project.get("assets") or {}).get("showcase_image_id")
+    if file_id:
+        from bson import ObjectId
+        from gridfs import GridFSBucket
+
+        GridFSBucket(get_database(), bucket_name="project_assets").delete(ObjectId(file_id))
+
     _projects().delete_one({"project_id": project_id, "user_id": user_id})

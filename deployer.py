@@ -1,6 +1,6 @@
 import os
 import re
-import random
+import secrets
 import time
 import hashlib
 from dotenv import load_dotenv
@@ -15,10 +15,7 @@ except ImportError:
 
 load_dotenv()
 
-# keep existing env variable names (unchanged)
 SITE_ID = os.getenv("SITE_ID")  # optional fallback
-
-SITE_SUFFIX_STATE: dict[str, dict] = {}
 
 def get_netlify_auth_token() -> str:
     token = None
@@ -34,6 +31,7 @@ def get_netlify_auth_token() -> str:
     return token
 
 NETLIFY_API = "https://api.netlify.com/api/v1"
+NETLIFY_SITE_NAME_MAX_LENGTH = 63
 
 
 def _headers():
@@ -50,46 +48,25 @@ def _sha1(path: Path) -> str:
     return h.hexdigest()
 
 
+def _collect_site_files(folder: str | Path) -> tuple[Path, dict[str, str]]:
+    base = Path(folder)
+    if not base.is_dir():
+        raise RuntimeError(f"Site output directory does not exist: {base}")
+    if not (base / "index.html").is_file():
+        raise RuntimeError(f"Site output is missing index.html: {base}")
+
+    files = {
+        f"/{path.name}": _sha1(path)
+        for path in base.iterdir()
+        if path.is_file()
+    }
+    return base, files
+
+
 def _normalize_site_name(name: str) -> str:
     normalized = re.sub(r"[^a-z0-9]+", "-", name.lower())
     normalized = re.sub(r"-+", "-", normalized).strip("-")
     return normalized or "chat2site"
-
-
-def _site_name_seed(name: str) -> int:
-    digest = hashlib.sha256(name.encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big")
-
-
-def _shuffle_pool(seed: int) -> list[int]:
-    pool = list(range(1000, 10000))
-    rnd = random.Random(seed)
-    for i in range(len(pool) - 1, 0, -1):
-        j = rnd.randint(0, i)
-        pool[i], pool[j] = pool[j], pool[i]
-    return pool
-
-
-def _next_site_suffix(name: str) -> str:
-    normalized = _normalize_site_name(name)
-    state = SITE_SUFFIX_STATE.get(normalized)
-    if state is None:
-        state = {
-            "name": normalized,
-            "seed": _site_name_seed(normalized),
-            "pool": _shuffle_pool(_site_name_seed(normalized)),
-            "index": 0,
-        }
-        SITE_SUFFIX_STATE[normalized] = state
-
-    if state["index"] >= len(state["pool"]):
-        state["seed"] += 1
-        state["pool"] = _shuffle_pool(state["seed"])
-        state["index"] = 0
-
-    suffix = state["pool"][state["index"]]
-    state["index"] += 1
-    return f"{suffix:04d}"
 
 
 def _create_site(business_name: str | None = None) -> dict:
@@ -99,8 +76,9 @@ def _create_site(business_name: str | None = None) -> dict:
     backoff_base = 1.5
 
     for attempt in range(max_attempts):
-        suffix = _next_site_suffix(normalized_name)
-        site_name = f"{normalized_name}-{suffix}"
+        suffix = secrets.token_hex(4)
+        prefix_length = NETLIFY_SITE_NAME_MAX_LENGTH - len(suffix) - 1
+        site_name = f"{normalized_name[:prefix_length].rstrip('-')}-{suffix}"
 
         r = requests.post(
             f"{NETLIFY_API}/sites",
@@ -112,15 +90,20 @@ def _create_site(business_name: str | None = None) -> dict:
             r.raise_for_status()
             return r.json()
         except requests.HTTPError as exc:
-            last_error = exc
+            last_error = f"{exc}: {r.text[:500]}"
             status = r.status_code
             if status == 429:
                 delay = backoff_base ** attempt
                 time.sleep(min(delay, 10))
                 continue
-            if status in {409, 422}:
-                # Netlify rejected this generated site name; try a different one.
+            if status == 409:
                 continue
+            if status == 422:
+                if "unique" in r.text.lower():
+                    continue
+                raise RuntimeError(
+                    f"Netlify rejected site creation: {r.text[:500]}"
+                ) from exc
             raise
 
     raise RuntimeError(
@@ -139,21 +122,15 @@ def deploy_site(folder: str, business_name: str | None = None) -> tuple[str, str
     """
 
     base = Path(folder)
-
     try:
+        base, files = _collect_site_files(folder)
+
         # 1️⃣ Create site automatically
         site = _create_site(business_name=business_name)
         site_id = site["id"]
         site_url = site["url"]
 
-        # 2️⃣ Collect files + hashes
-        files = {}
-        for path in base.rglob("*"):
-            if path.is_file():
-                rel = "/" + str(path.relative_to(base)).replace("\\", "/")
-                files[rel] = _sha1(path)
-
-        # 3️⃣ Create deploy
+        # 2️⃣ Create deploy
         r = requests.post(
             f"{NETLIFY_API}/sites/{site_id}/deploys",
             headers=_headers(),
@@ -205,14 +182,7 @@ def deploy_to_existing_site(netlify_site_id: str, folder: str) -> str:
 
     Returns the site's live URL on success, or raises on failure.
     """
-    base = Path(folder)
-
-    # Collect files + SHA-1 hashes
-    files = {}
-    for path in base.rglob("*"):
-        if path.is_file():
-            rel = "/" + str(path.relative_to(base)).replace("\\", "/")
-            files[rel] = _sha1(path)
+    base, files = _collect_site_files(folder)
 
     # Create a new deploy on the existing site
     r = requests.post(

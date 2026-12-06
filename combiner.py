@@ -18,7 +18,7 @@ def get_groq_key() -> str:
     key = None
     if st is not None:
         try:
-            key = st.secrets.get("GROQ_API_KEY2") 
+            key = st.secrets.get("GROQ_API_KEY2")
         except (FileNotFoundError, AttributeError):
             key = None
 
@@ -43,13 +43,21 @@ with open("data2.json", "r", encoding="utf-8") as f:
 # ------------------ PROMPT ------------------
 
 COMBINER_PROMPT = """
-You are a JSON combiner. Merge user data with target structure perfectly.
+You are a JSON enricher for a business brochure website builder (NOT an online store).
+Merge user data with the target structure.
+
 Rules:
-- Output ONLY valid JSON - NO explanations, NO markdown
-- Merge both JSONs
-- NEVER delete user values
-- Fill missing fields with realistic content
-- No empty arrays/strings
+- Output ONLY valid JSON - NO explanations, NO markdown, NO code blocks
+- Merge both JSONs, keeping all user-provided values intact
+- NEVER delete user values or invent business facts
+- Write concise marketing copy only from the provided business name, type, location, and services
+- Leave unverifiable details empty; never invent projects, testimonials, statistics, credentials, or outcomes
+- Include project links only when the user supplied a real URL
+- Do NOT add: cart, products, deals, categories, prices, checkout, payment links, or any e-commerce content
+- Do NOT fabricate testimonials, client counts, years in business, ratings, or fake URLs
+- Do NOT invent social media handles or external links not provided by the user
+- If a field cannot be reasonably inferred, leave it empty ("" or [])
+- For CTAs, use only #contact anchor or user-provided phone/email -- never fake booking or payment links
 - Complete structure exactly like target
 """
 
@@ -58,22 +66,18 @@ Rules:
 def _fix_incomplete_json(json_str: str) -> str:
     """Fix truncated JSON from LLM by closing incomplete structures."""
     json_str = json_str.rstrip()
-    
-    # Close unterminated strings first
+
     if json_str.count('"') % 2 != 0:
-        # Odd number of quotes - unterminated string
         last_quote = json_str.rfind('"')
         if last_quote != -1:
-            json_str = json_str[:last_quote+1]
-    
-    # Count unclosed braces and brackets
+            json_str = json_str[:last_quote + 1]
+
     open_braces = json_str.count('{') - json_str.count('}')
     open_brackets = json_str.count('[') - json_str.count(']')
-    
-    # Close any unclosed structures
+
     if open_braces > 0 or open_brackets > 0:
         json_str += '}' * max(0, open_braces) + ']' * max(0, open_brackets)
-    
+
     return json_str
 
 
@@ -91,8 +95,7 @@ IMPORTANT: Return ONLY valid JSON. No markdown, no code blocks, just the JSON ob
 
     response = llm.invoke(prompt)
     content = response.content.strip()
-    
-    # Remove markdown code blocks if present
+
     if content.startswith("```"):
         content = content.split("```")[1]
         if content.startswith("json"):
@@ -107,12 +110,12 @@ IMPORTANT: Return ONLY valid JSON. No markdown, no code blocks, just the JSON ob
         return final
 
     except json.JSONDecodeError as e:
-        print("❌ JSON parsing failed, attempting to fix...")
+        print("JSON parsing failed, attempting to fix...")
         try:
             fixed_content = _fix_incomplete_json(content)
             return json.loads(fixed_content)
         except Exception as fix_error:
-            print("❌ Could not fix JSON")
+            print("Could not fix JSON")
             print(f"Original error: {e}")
             print(f"Response content:\n{content}")
             raise fix_error
@@ -124,11 +127,10 @@ if __name__ == "__main__":
     sample_primary = {
         "business_name": "Kelvin Cakes",
         "business_type": "store",
-        "services_or_products": ["Custom Cakes", "Wedding Cakes"],
-        "contact": {
-            "phone": "+919999999999",
-            "email": "kelvin@email.com"
-        }
+        "services": ["Custom Cakes", "Wedding Cakes"],
+        "city": "Lagos",
+        "email": "kelvin@email.com",
+        "phone": "+919999999999",
     }
 
     final_json = combine_json(sample_primary)

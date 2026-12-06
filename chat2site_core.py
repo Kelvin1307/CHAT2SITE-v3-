@@ -29,7 +29,7 @@ CONVERSATION STYLE:
 
 INFORMATION TO COLLECT (internally, not shared with the user):
   business_name, business_type, services (3-6 items), city, phone or email,
-  color_theme (optional), design_style (optional)
+  optional user-provided project/work details and links, color_theme, design_style
 
 CONVERSATION FLOW:
 1. Start — Listen to their business. Ask natural follow-up questions.
@@ -65,18 +65,23 @@ STRICT RULES:
 - Leave a field as an empty string "" or empty list [] if it cannot be inferred.
 - For color_theme: capture any mentioned colour preference (e.g. "blue and white", "earthy tones"). Set "" if the user said they don't know or gave no preference.
 - For design_style: capture any style keywords (e.g. "modern", "elegant", "minimalist", "bold"). Set "" if unknown or not mentioned.
+- Include projects only when the user describes actual work. Use an empty list otherwise.
+- A project's URL must be supplied by the user; never create or guess links.
 
 Return JSON in this exact format:
 {
   "business_name": "",
   "business_type": "",
   "services": [],
+  "projects": [],
   "city": "",
   "email": "",
   "phone": "",
   "color_theme": "",
   "design_style": ""
 }
+
+Project items use this shape: {"name": "", "description": "", "url": ""}
 """
 
 

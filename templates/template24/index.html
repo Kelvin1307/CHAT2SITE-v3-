@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ name }} | Creative Portfolio</title>
+  {% if bio %}<meta name="description" content="{{ bio }}">{% endif %}
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav"><a href="#home" class="logo">{{ (name or "Portfolio").split()[0] }}<span>✳</span></a><nav aria-label="Main navigation"><a href="#about">Story</a>{% if projects %}<a href="#projects">Work</a>{% endif %}{% if skills %}<a href="#skills">Practice</a>{% endif %}<a href="#contact">Connect</a></nav></header>
+  <main>
+    <section class="hero" id="home"><div class="hero-art" aria-hidden="true"><span class="sun"></span><span class="shape shape-one"></span><span class="shape shape-two"></span><span class="shape shape-three"></span></div><div class="hero-copy"><p class="eyebrow">MAKER / THINKER / DOER</p><h1>{{ name }}</h1><p class="role">{{ title }}</p>{% if bio %}<p class="bio">{{ bio }}</p>{% endif %}{% if email %}<a class="contact-button" href="mailto:{{ email }}">Say hello ↗</a>{% endif %}</div></section>
+    {% if bio %}<section class="about" id="about"><span class="label">A NOTE ABOUT ME</span><p>{{ bio }}</p>{% if location %}<span class="location">{{ location }}</span>{% endif %}</section>{% endif %}
+    {% if projects %}<section class="projects" id="projects"><div class="section-head"><span class="label">SELECTED WORK</span><h2>Things I've worked on</h2></div><div class="project-grid">{% for project in projects %}<article class="project-card"><span class="project-index">0{{ loop.index }}</span><h3>{% if project.url %}<a href="{{ project.url }}" target="_blank" rel="noopener noreferrer">{{ project.name }} ↗</a>{% else %}{{ project.name }}{% endif %}</h3>{% if project.description %}<p>{{ project.description }}</p>{% endif %}{% if project.tech %}<div class="tags">{% for tech in project.tech %}<span>{{ tech }}</span>{% endfor %}</div>{% endif %}</article>{% endfor %}</div></section>{% endif %}
+    {% if skills %}<section class="skills" id="skills"><span class="label">TOOLS &amp; CURIOSITIES</span><div class="skill-cloud">{% for skill in skills %}<span>{{ skill }}</span>{% endfor %}</div></section>{% endif %}
+    {% if education or experience %}<section class="path"><span class="label">THE PATH SO FAR</span>{% for item in education %}<article><span>{{ item.year_start }}{% if item.year_end %}—{{ item.year_end }}{% endif %}</span><div><h3>{{ item.degree }}{% if item.field %} / {{ item.field }}{% endif %}</h3><p>{{ item.institution }}</p></div></article>{% endfor %}{% for item in experience %}<article><span>{{ item.duration }}</span><div><h3>{{ item.role }}</h3><p>{{ item.company }}</p>{% if item.description %}<p>{{ item.description }}</p>{% endif %}</div></article>{% endfor %}</section>{% endif %}
+    {% if email or phone or linkedin or github or website %}<section class="contact" id="contact"><p class="label">HAVE A GOOD ONE IN MIND?</p><h2>Let's make it happen.</h2><div class="contact-links">{% if email %}<a href="mailto:{{ email }}">Email ↗</a>{% endif %}{% if phone %}<a href="tel:{{ phone }}">Call ↗</a>{% endif %}{% if linkedin %}<a href="{{ linkedin }}" target="_blank" rel="noopener noreferrer">LinkedIn ↗</a>{% endif %}{% if github %}<a href="{{ github }}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>{% endif %}{% if website %}<a href="{{ website }}" target="_blank" rel="noopener noreferrer">Website ↗</a>{% endif %}</div></section>{% endif %}
+  </main>
+  <footer><span>{{ name }}</span><span>Personal portfolio</span></footer>
+</body>
+</html>

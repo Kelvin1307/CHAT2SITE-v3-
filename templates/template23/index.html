@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ name }} — {{ title }}</title>
+  {% if bio %}<meta name="description" content="{{ bio }}">{% endif %}
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header><a href="#home" class="signature">{{ name }}</a><nav aria-label="Main navigation"><a href="#about">About</a>{% if education %}<a href="#education">Education</a>{% endif %}{% if projects %}<a href="#projects">Work</a>{% endif %}<a href="#contact">Contact</a></nav></header>
+  <main>
+    <section class="cover" id="home"><p class="kicker">PERSONAL PORTFOLIO / {{ location }}</p><h1>{{ name }}</h1><p class="cover-role">{{ title }}</p>{% if bio %}<p class="cover-bio">{{ bio }}</p>{% endif %}{% if email %}<a class="text-link" href="mailto:{{ email }}">Get in touch <span>↗</span></a>{% endif %}</section>
+    {% if bio %}<section class="editorial" id="about"><span class="section-index">01</span><div><h2>A little about me</h2><p>{{ bio }}</p></div></section>{% endif %}
+    {% if projects %}<section class="work" id="projects"><div class="section-heading"><span class="section-index">02</span><h2>Selected work</h2></div>{% for project in projects %}<article class="work-row"><span class="work-index">{{ "%02d"|format(loop.index) }}</span><div><h3>{% if project.url %}<a href="{{ project.url }}" target="_blank" rel="noopener noreferrer">{{ project.name }} ↗</a>{% else %}{{ project.name }}{% endif %}</h3>{% if project.description %}<p>{{ project.description }}</p>{% endif %}{% if project.tech %}<small>{{ project.tech|join(" / ") }}</small>{% endif %}</div></article>{% endfor %}</section>{% endif %}
+    {% if skills %}<section class="editorial skills" id="skills"><span class="section-index">03</span><div><h2>Areas of focus</h2><ul>{% for skill in skills %}<li>{{ skill }}</li>{% endfor %}</ul></div></section>{% endif %}
+    {% if education or experience %}<section class="resume"><div class="section-heading"><span class="section-index">04</span><h2>Experience &amp; education</h2></div>{% for item in experience %}<article class="resume-row"><span>{{ item.duration }}</span><div><h3>{{ item.role }}</h3><p>{{ item.company }}</p>{% if item.description %}<p>{{ item.description }}</p>{% endif %}</div></article>{% endfor %}{% for item in education %}<article class="resume-row"><span>{{ item.year_start }}{% if item.year_end %}–{{ item.year_end }}{% endif %}</span><div><h3>{{ item.degree }}{% if item.field %}, {{ item.field }}{% endif %}</h3><p>{{ item.institution }}</p></div></article>{% endfor %}</section>{% endif %}
+    {% if email or phone or linkedin or github or website %}<section class="contact" id="contact"><span class="section-index">05</span><div><h2>Thank you for reading.</h2><div class="contact-links">{% if email %}<a href="mailto:{{ email }}">Email</a>{% endif %}{% if phone %}<a href="tel:{{ phone }}">Phone</a>{% endif %}{% if linkedin %}<a href="{{ linkedin }}" target="_blank" rel="noopener noreferrer">LinkedIn</a>{% endif %}{% if github %}<a href="{{ github }}" target="_blank" rel="noopener noreferrer">GitHub</a>{% endif %}{% if website %}<a href="{{ website }}" target="_blank" rel="noopener noreferrer">Website</a>{% endif %}</div></div></section>{% endif %}
+  </main>
+  <footer><span>{{ name }}</span><span>{{ title }}</span><a href="#home">↑ Top</a></footer>
+</body>
+</html>

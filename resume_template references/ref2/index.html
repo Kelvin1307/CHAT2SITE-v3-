@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Timothy Kelvin M — B.Tech AI & Data Science Student specializing in Machine Learning, Data Engineering, and intelligent end-to-end systems." />
+  <title>Timothy Kelvin M | AI & Data Science Portfolio</title>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer" />
+
+  <!-- Main Stylesheet -->
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- ============================================================
+       CUSTOM CURSOR
+  ============================================================ -->
+  <div class="cursor-dot"     id="cursorDot"   aria-hidden="true"></div>
+  <div class="cursor-ring"    id="cursorRing"  aria-hidden="true"></div>
+
+  <!-- ============================================================
+       NAVBAR
+  ============================================================ -->
+  <header class="navbar" id="navbar" role="banner">
+    <nav class="nav-container" aria-label="Primary navigation">
+      <a href="#hero" class="nav-logo" aria-label="Home">
+        <span class="logo-bracket">&lt;</span>TK<span class="logo-bracket">/&gt;</span>
+      </a>
+
+      <!-- Hamburger (mobile) -->
+      <button class="nav-toggle" id="navToggle" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="navMenu">
+        <span></span><span></span><span></span>
+      </button>
+
+      <ul class="nav-links" id="navMenu" role="list">
+        <li><a href="#about"    class="nav-link" data-section="about">About</a></li>
+        <li><a href="#skills"   class="nav-link" data-section="skills">Skills</a></li>
+        <li><a href="#projects" class="nav-link" data-section="projects">Projects</a></li>
+        <li><a href="#contact"  class="nav-link" data-section="contact">Contact</a></li>
+        <li>
+          <a href="resume.pdf" download class="btn btn-outline nav-resume" aria-label="Download Resume PDF">
+            <i class="fa-solid fa-download" aria-hidden="true"></i> Resume
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </header>
+
+  <main>
+
+    <!-- ============================================================
+         HERO SECTION
+    ============================================================ -->
+    <section id="hero" class="hero" aria-label="Introduction">
+
+      <!-- Floating orb accents -->
+      <div class="orb orb-1" aria-hidden="true"></div>
+      <div class="orb orb-2" aria-hidden="true"></div>
+      <div class="orb orb-3" aria-hidden="true"></div>
+      <div class="particles-canvas" id="particles" aria-hidden="true"></div>
+
+      <div class="hero-content">
+        <div class="hero-badge">
+          <span class="badge-dot" aria-hidden="true"></span>
+          Available for opportunities
+        </div>
+
+        <h1 class="hero-name">
+          <span class="name-first">Timothy</span>
+          <span class="name-last">Kelvin M</span>
+        </h1>
+
+        <p class="hero-title">B.Tech AI &amp; Data Science Student</p>
+
+        <!-- Typewriter tagline -->
+        <p class="hero-tagline" aria-live="polite">
+          <span class="typewriter" id="typewriter" aria-label="Animated tagline"></span>
+          <span class="cursor-blink" aria-hidden="true">|</span>
+        </p>
+
+        <p class="hero-subtitle">
+          Machine Learning &middot; Data Engineering &middot; End-to-End Intelligent Systems
+        </p>
+
+        <!-- CTA Buttons -->
+        <div class="hero-cta" role="group" aria-label="Call to action buttons">
+          <a href="#projects" class="btn btn-primary pop-btn" id="viewProjectsBtn">
+            <i class="fa-solid fa-rocket" aria-hidden="true"></i> View Projects
+          </a>
+          <a href="#contact" class="btn btn-secondary pop-btn" id="contactBtn">
+            <i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Contact Me
+          </a>
+          <a href="resume.pdf" download class="btn btn-outline pop-btn" id="downloadResumeBtn" aria-label="Download Resume PDF">
+            <i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> Download Resume
+          </a>
+        </div>
+
+        <!-- Scroll indicator -->
+        <div class="scroll-indicator" aria-hidden="true">
+          <div class="scroll-mouse">
+            <div class="scroll-wheel"></div>
+          </div>
+          <span>Scroll to explore</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         ABOUT SECTION
+    ============================================================ -->
+    <section id="about" class="section about-section reveal-section" aria-labelledby="about-heading">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-tag">Get to know me</p>
+          <h2 id="about-heading" class="section-title">About <span class="accent">Me</span></h2>
+          <div class="section-divider" aria-hidden="true"></div>
+        </div>
+
+        <div class="about-grid">
+          <!-- Portrait / avatar card -->
+          <div class="about-visual reveal-child" aria-hidden="true">
+            <div class="avatar-frame">
+              <div class="avatar-inner">
+                <i class="fa-solid fa-user-astronaut avatar-icon"></i>
+              </div>
+              <div class="avatar-ring ring-1"></div>
+              <div class="avatar-ring ring-2"></div>
+              <div class="avatar-ring ring-3"></div>
+            </div>
+
+            <!-- Quick stat chips -->
+            <div class="stat-chips">
+              <div class="stat-chip">
+                <i class="fa-solid fa-brain"></i>
+                <span>ML &amp; AI</span>
+              </div>
+              <div class="stat-chip">
+                <i class="fa-solid fa-database"></i>
+                <span>Data Pipelines</span>
+              </div>
+              <div class="stat-chip">
+                <i class="fa-solid fa-globe"></i>
+                <span>Web Deployment</span>
+              </div>
+              <div class="stat-chip">
+                <i class="fa-solid fa-trophy"></i>
+                <span>Hackathons</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Text content -->
+          <div class="about-text">
+            <div class="about-paragraph reveal-child">
+              <p>
+                I'm a motivated <strong>B.Tech Artificial Intelligence and Data Science</strong> student with a passion for building end-to-end intelligent systems that go far beyond the typical notebook experiment. My work spans custom machine learning pipelines, scalable data architectures, and full deployments that solve real, high-stakes business problems.
+              </p>
+            </div>
+
+            <div class="about-paragraph reveal-child">
+              <p>
+                What sets me apart is my full-stack perspective on data science. I don't just train models — I engineer the backend, craft feature sets around real-world constraints, and ship interactive applications that non-technical stakeholders can actually use. I believe a model is only as powerful as the system around it.
+              </p>
+            </div>
+
+            <div class="about-paragraph reveal-child">
+              <p>
+                My thinking is grounded in the intersection of <strong>rigorous mathematics</strong> and <strong>practical engineering</strong>. I continuously sharpen my skills through competitive events like the <em>Kharagpur Data Science Hackathon</em>, always pushing toward production-ready solutions that balance analytical depth with clean, maintainable code.
+              </p>
+            </div>
+
+            <div class="about-actions reveal-child">
+              <a href="#projects" class="btn btn-primary pop-btn">
+                <i class="fa-solid fa-rocket" aria-hidden="true"></i> See My Work
+              </a>
+              <a href="resume.pdf" download class="btn btn-outline pop-btn" aria-label="Download Resume">
+                <i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> Download CV
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         SKILLS SECTION
+    ============================================================ -->
+    <section id="skills" class="section skills-section reveal-section" aria-labelledby="skills-heading">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-tag">What I work with</p>
+          <h2 id="skills-heading" class="section-title">Technical <span class="accent">Toolkit</span></h2>
+          <div class="section-divider" aria-hidden="true"></div>
+        </div>
+
+        <div class="skills-grid">
+
+          <!-- Category 1 -->
+          <div class="skill-category reveal-child">
+            <div class="skill-category-header">
+              <div class="skill-icon-wrap">
+                <i class="fa-solid fa-brain" aria-hidden="true"></i>
+              </div>
+              <h3>Core AI / ML</h3>
+            </div>
+            <div class="skill-chips" role="list">
+              <span class="skill-chip" role="listitem">Machine Learning</span>
+              <span class="skill-chip" role="listitem">Classification &amp; Regression</span>
+              <span class="skill-chip" role="listitem">Feature Engineering</span>
+              <span class="skill-chip" role="listitem">Predictive Analytics</span>
+              <span class="skill-chip" role="listitem">Statistical Data Analysis</span>
+            </div>
+          </div>
+
+          <!-- Category 2 -->
+          <div class="skill-category reveal-child">
+            <div class="skill-category-header">
+              <div class="skill-icon-wrap">
+                <i class="fa-solid fa-square-root-variable" aria-hidden="true"></i>
+              </div>
+              <h3>Engineering &amp; Math</h3>
+            </div>
+            <div class="skill-chips" role="list">
+              <span class="skill-chip" role="listitem">Cyclical Time Engineering</span>
+              <span class="skill-chip" role="listitem">Trigonometric Transforms</span>
+              <span class="skill-chip" role="listitem">Dynamic Cost-Matrix Thresholding</span>
+              <span class="skill-chip" role="listitem">Logarithmic Scaling</span>
+            </div>
+          </div>
+
+          <!-- Category 3 -->
+          <div class="skill-category reveal-child">
+            <div class="skill-category-header">
+              <div class="skill-icon-wrap">
+                <i class="fa-solid fa-code" aria-hidden="true"></i>
+              </div>
+              <h3>Languages &amp; Databases</h3>
+            </div>
+            <div class="skill-chips" role="list">
+              <span class="skill-chip" role="listitem">Python</span>
+              <span class="skill-chip" role="listitem">SQL</span>
+            </div>
+          </div>
+
+          <!-- Category 4 -->
+          <div class="skill-category reveal-child">
+            <div class="skill-category-header">
+              <div class="skill-icon-wrap">
+                <i class="fa-solid fa-rocket" aria-hidden="true"></i>
+              </div>
+              <h3>Deployment &amp; Tools</h3>
+            </div>
+            <div class="skill-chips" role="list">
+              <span class="skill-chip" role="listitem">Streamlit</span>
+              <span class="skill-chip" role="listitem">Git / GitHub</span>
+              <span class="skill-chip" role="listitem">Data Pipelines</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         PROJECTS SECTION
+    ============================================================ -->
+    <section id="projects" class="section projects-section reveal-section" aria-labelledby="projects-heading">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-tag">Things I've built</p>
+          <h2 id="projects-heading" class="section-title">Featured <span class="accent">Projects</span></h2>
+          <div class="section-divider" aria-hidden="true"></div>
+        </div>
+
+        <div class="projects-grid">
+
+          <!-- Project 1 -->
+          <article class="project-card reveal-child" aria-label="Song Recommender System project">
+            <div class="project-card-inner">
+              <div class="project-icon-wrap" aria-hidden="true">
+                <i class="fa-solid fa-music"></i>
+              </div>
+              <div class="project-tag-row">
+                <span class="project-tag">ML</span>
+                <span class="project-tag">NLP</span>
+                <span class="project-tag">Streamlit</span>
+              </div>
+              <h3 class="project-title">Song Recommender System</h3>
+              <p class="project-desc">
+                A content-based music recommendation engine that analyzes song metadata and audio features to surface personalized track suggestions. Deployed as an interactive Streamlit app with real-time filtering.
+              </p>
+              <div class="project-card-footer">
+                <a href="https://song-recommender-kbdv2kz57wbu9y5j7jffpo.streamlit.app/" target="_blank" rel="noopener noreferrer" class="btn btn-primary pop-btn btn-sm" aria-label="Launch Song Recommender System app">
+                  <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Launch App
+                </a>
+              </div>
+            </div>
+            <div class="card-glow" aria-hidden="true"></div>
+          </article>
+
+          <!-- Project 2 -->
+          <article class="project-card reveal-child" aria-label="Job Market Data Scraping project">
+            <div class="project-card-inner">
+              <div class="project-icon-wrap" aria-hidden="true">
+                <i class="fa-solid fa-magnifying-glass-chart"></i>
+              </div>
+              <div class="project-tag-row">
+                <span class="project-tag">Web Scraping</span>
+                <span class="project-tag">EDA</span>
+                <span class="project-tag">Python</span>
+              </div>
+              <h3 class="project-title">Job Market Data Scraping &amp; Analysis</h3>
+              <p class="project-desc">
+                An end-to-end pipeline that scrapes live job listings, cleans and structures the data, then surfaces market trends through interactive charts — revealing in-demand skills, salary distributions, and location insights.
+              </p>
+              <div class="project-card-footer">
+                <a href="https://job-market-data-scraping.streamlit.app/" target="_blank" rel="noopener noreferrer" class="btn btn-primary pop-btn btn-sm" aria-label="Launch Job Market Analysis app">
+                  <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Launch App
+                </a>
+              </div>
+            </div>
+            <div class="card-glow" aria-hidden="true"></div>
+          </article>
+
+          <!-- Project 3 -->
+          <article class="project-card reveal-child" aria-label="Credit Card Fraud Detection project">
+            <div class="project-card-inner">
+              <div class="project-icon-wrap" aria-hidden="true">
+                <i class="fa-solid fa-shield-halved"></i>
+              </div>
+              <div class="project-tag-row">
+                <span class="project-tag">Classification</span>
+                <span class="project-tag">Fraud Detection</span>
+                <span class="project-tag">ML</span>
+              </div>
+              <h3 class="project-title">Credit Card Fraud Detection</h3>
+              <p class="project-desc">
+                A high-precision fraud detection system using dynamic cost-matrix thresholding to minimize false negatives in imbalanced datasets. Achieves business-grade accuracy with explainability baked into the deployment.
+              </p>
+              <div class="project-card-footer">
+                <a href="https://credit-card-fraud-detection001.streamlit.app/" target="_blank" rel="noopener noreferrer" class="btn btn-primary pop-btn btn-sm" aria-label="Launch Credit Card Fraud Detection app">
+                  <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Launch App
+                </a>
+              </div>
+            </div>
+            <div class="card-glow" aria-hidden="true"></div>
+          </article>
+
+          <!-- Project 4 -->
+          <article class="project-card reveal-child" aria-label="Chat2Site project">
+            <div class="project-card-inner">
+              <div class="project-icon-wrap" aria-hidden="true">
+                <i class="fa-solid fa-comments"></i>
+              </div>
+              <div class="project-tag-row">
+                <span class="project-tag">NLP</span>
+                <span class="project-tag">GenAI</span>
+                <span class="project-tag">Streamlit</span>
+              </div>
+              <h3 class="project-title">Chat2Site</h3>
+              <p class="project-desc">
+                A conversational AI tool that ingests any website URL and lets users chat with its content in natural language — turning static web pages into interactive knowledge bases via LLM-powered Q&amp;A.
+              </p>
+              <div class="project-card-footer">
+                <a href="https://chat2site.streamlit.app/" target="_blank" rel="noopener noreferrer" class="btn btn-primary pop-btn btn-sm" aria-label="Launch Chat2Site app">
+                  <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Launch App
+                </a>
+              </div>
+            </div>
+            <div class="card-glow" aria-hidden="true"></div>
+          </article>
+
+          <!-- Project 5 -->
+          <article class="project-card reveal-child" aria-label="Business Forecasting Regression project">
+            <div class="project-card-inner">
+              <div class="project-icon-wrap" aria-hidden="true">
+                <i class="fa-solid fa-chart-line"></i>
+              </div>
+              <div class="project-tag-row">
+                <span class="project-tag">Regression</span>
+                <span class="project-tag">Forecasting</span>
+                <span class="project-tag">Time Series</span>
+              </div>
+              <h3 class="project-title">Business Forecasting (Regression App)</h3>
+              <p class="project-desc">
+                A regression-powered forecasting application that uses cyclical time encoding and logarithmic scaling to predict business KPIs with high accuracy, helping stakeholders make data-driven operational decisions.
+              </p>
+              <div class="project-card-footer">
+                <a href="https://business-forecasting-regreapp.streamlit.app/" target="_blank" rel="noopener noreferrer" class="btn btn-primary pop-btn btn-sm" aria-label="Launch Business Forecasting app">
+                  <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Launch App
+                </a>
+              </div>
+            </div>
+            <div class="card-glow" aria-hidden="true"></div>
+          </article>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         CONTACT SECTION
+    ============================================================ -->
+    <section id="contact" class="section contact-section reveal-section" aria-labelledby="contact-heading">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-tag">Let's connect</p>
+          <h2 id="contact-heading" class="section-title">Get In <span class="accent">Touch</span></h2>
+          <div class="section-divider" aria-hidden="true"></div>
+        </div>
+
+        <p class="contact-intro reveal-child">
+          Whether you have a project idea, collaboration proposal, or just want to say hello — my inbox is always open.
+        </p>
+
+        <div class="contact-links reveal-child" role="list">
+
+          <a href="https://github.com/Kelvin1307"
+             target="_blank" rel="noopener noreferrer"
+             class="contact-card pop-btn"
+             role="listitem"
+             aria-label="Visit GitHub profile">
+            <div class="contact-icon-wrap">
+              <i class="fa-brands fa-github" aria-hidden="true"></i>
+            </div>
+            <div class="contact-info">
+              <span class="contact-label">GitHub</span>
+              <span class="contact-value">@Kelvin1307</span>
+            </div>
+            <i class="fa-solid fa-arrow-up-right-from-square contact-arrow" aria-hidden="true"></i>
+          </a>
+
+          <a href="https://www.linkedin.com/in/timothy-kelvin-m-17b264284/"
+             target="_blank" rel="noopener noreferrer"
+             class="contact-card pop-btn"
+             role="listitem"
+             aria-label="Visit LinkedIn profile">
+            <div class="contact-icon-wrap">
+              <i class="fa-brands fa-linkedin" aria-hidden="true"></i>
+            </div>
+            <div class="contact-info">
+              <span class="contact-label">LinkedIn</span>
+              <span class="contact-value">Timothy Kelvin M</span>
+            </div>
+            <i class="fa-solid fa-arrow-up-right-from-square contact-arrow" aria-hidden="true"></i>
+          </a>
+
+          <a href="mailto:kingkelvin1307@gmail.com"
+             class="contact-card pop-btn"
+             role="listitem"
+             aria-label="Send an email">
+            <div class="contact-icon-wrap">
+              <i class="fa-solid fa-envelope" aria-hidden="true"></i>
+            </div>
+            <div class="contact-info">
+              <span class="contact-label">Email</span>
+              <span class="contact-value">kingkelvin1307@gmail.com</span>
+            </div>
+            <i class="fa-solid fa-arrow-up-right-from-square contact-arrow" aria-hidden="true"></i>
+          </a>
+
+          <a href="tel:+918148205979"
+             class="contact-card pop-btn"
+             role="listitem"
+             aria-label="Call Timothy Kelvin M">
+            <div class="contact-icon-wrap">
+              <i class="fa-solid fa-phone" aria-hidden="true"></i>
+            </div>
+            <div class="contact-info">
+              <span class="contact-label">Phone</span>
+              <span class="contact-value">+91 8148205979</span>
+            </div>
+            <i class="fa-solid fa-arrow-up-right-from-square contact-arrow" aria-hidden="true"></i>
+          </a>
+
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ============================================================
+       FOOTER
+  ============================================================ -->
+  <footer class="footer" role="contentinfo">
+    <div class="container footer-inner">
+      <a href="#hero" class="footer-logo" aria-label="Back to top">
+        <span class="logo-bracket">&lt;</span>TK<span class="logo-bracket">/&gt;</span>
+      </a>
+      <p class="footer-copy">
+        &copy; <span id="footerYear"></span> Timothy Kelvin M. Crafted with
+        <i class="fa-solid fa-heart footer-heart" aria-label="love"></i> &amp; clean code.
+      </p>
+      <a href="#hero" class="back-to-top" id="backToTop" aria-label="Scroll back to top">
+        <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+      </a>
+    </div>
+  </footer>
+
+  <!-- Main Script -->
+  <script src="script.js"></script>
+</body>
+</html>

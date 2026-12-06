@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ name }} — Academic Portfolio</title>
+  {% if bio %}<meta name="description" content="{{ bio }}">{% endif %}
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header><a class="brand" href="#home">{{ name }}</a><nav aria-label="Main navigation"><a href="#profile">Profile</a>{% if education %}<a href="#education">Education</a>{% endif %}{% if projects %}<a href="#work">Research &amp; work</a>{% endif %}<a href="#contact">Contact</a></nav></header>
+  <main>
+    <section class="hero" id="home"><div class="hero-meta"><span>ACADEMIC PROFILE</span>{% if location %}<span>{{ location }}</span>{% endif %}</div><h1>{{ name }}</h1><p class="position">{{ title }}</p>{% if bio %}<p class="intro">{{ bio }}</p>{% endif %}{% if email %}<a class="email-link" href="mailto:{{ email }}">Correspondence ↗</a>{% endif %}</section>
+    {% if bio %}<section class="section profile" id="profile"><div class="section-title"><span>01</span><h2>Profile</h2></div><p>{{ bio }}</p></section>{% endif %}
+    {% if education %}<section class="section" id="education"><div class="section-title"><span>02</span><h2>Education</h2></div>{% for item in education %}<article class="record"><div class="record-date">{{ item.year_start }}{% if item.year_end %} – {{ item.year_end }}{% endif %}</div><div><h3>{{ item.degree }}{% if item.field %} / {{ item.field }}{% endif %}</h3><p class="institution">{{ item.institution }}</p>{% if item.grade %}<p>{{ item.grade }}</p>{% endif %}</div></article>{% endfor %}</section>{% endif %}
+    {% if projects %}<section class="section" id="work"><div class="section-title"><span>03</span><h2>Research &amp; selected work</h2></div>{% for project in projects %}<article class="record"><div class="record-date">WORK {{ "%02d"|format(loop.index) }}</div><div><h3>{% if project.url %}<a href="{{ project.url }}" target="_blank" rel="noopener noreferrer">{{ project.name }} ↗</a>{% else %}{{ project.name }}{% endif %}</h3>{% if project.description %}<p>{{ project.description }}</p>{% endif %}{% if project.tech %}<p class="tags">{{ project.tech|join(" · ") }}</p>{% endif %}</div></article>{% endfor %}</section>{% endif %}
+    {% if skills %}<section class="section"><div class="section-title"><span>04</span><h2>Methods &amp; skills</h2></div><ul class="skills">{% for skill in skills %}<li>{{ skill }}</li>{% endfor %}</ul></section>{% endif %}
+    {% if experience %}<section class="section"><div class="section-title"><span>05</span><h2>Experience</h2></div>{% for item in experience %}<article class="record"><div class="record-date">{{ item.duration }}</div><div><h3>{{ item.role }}</h3><p class="institution">{{ item.company }}</p>{% if item.description %}<p>{{ item.description }}</p>{% endif %}</div></article>{% endfor %}</section>{% endif %}
+    {% if certifications or awards %}<section class="section"><div class="section-title"><span>06</span><h2>Recognition</h2></div>{% for item in certifications %}<p class="recognition">{% if item is mapping %}{{ item.name }}{% if item.issuer %} — {{ item.issuer }}{% endif %}{% else %}{{ item }}{% endif %}</p>{% endfor %}{% for item in awards %}<p class="recognition">{% if item is mapping %}{{ item.title }}{% if item.issuer %} — {{ item.issuer }}{% endif %}{% else %}{{ item }}{% endif %}</p>{% endfor %}</section>{% endif %}
+    {% if email or phone or linkedin or github or website %}<section class="contact" id="contact"><span>CONTACT</span><h2>Get in touch</h2>{% if email %}<a href="mailto:{{ email }}">{{ email }}</a>{% endif %}{% if phone %}<a href="tel:{{ phone }}">{{ phone }}</a>{% endif %}{% if linkedin %}<a href="{{ linkedin }}" target="_blank" rel="noopener noreferrer">LinkedIn</a>{% endif %}{% if github %}<a href="{{ github }}" target="_blank" rel="noopener noreferrer">GitHub</a>{% endif %}{% if website %}<a href="{{ website }}" target="_blank" rel="noopener noreferrer">Website</a>{% endif %}</section>{% endif %}
+  </main>
+  <footer><span>{{ name }}</span><span>{{ title }}</span></footer>
+</body>
+</html>

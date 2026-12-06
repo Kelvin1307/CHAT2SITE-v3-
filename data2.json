@@ -2,6 +2,7 @@
   "business_name": "",
   "business_type": "",
   "services": [],
+  "projects": [],
   "city": "",
   "email": "",
   "phone": "",
@@ -14,67 +15,34 @@
   "topbar": {
     "message": ""
   },
-  "cart": {
-    "count": 0
-  },
   "nav": [
-    {
-      "label": "",
-      "link": ""
-    }
+    {"label": "", "link": ""}
   ],
   "hero": {
     "title": "",
     "subtitle": "",
+    "subtitle_short": "",
     "image": "",
-    "cta": {
-      "text": "",
-      "link": ""
-    }
+    "cta": {"text": "", "link": ""}
   },
-  "categories": [
-    {
-      "id": "",
-      "name": "",
-      "image": ""
-    }
-  ],
-  "products": [
-    {
-      "id": "",
-      "name": "",
-      "description": "",
-      "price": 0,
-      "currency": "",
-      "image": "",
-      "category": "",
-      "rating": 0,
-      "features": [
-        ""
-      ]
-    }
-  ],
+  "about": {
+    "title": "",
+    "description": "",
+    "features": [],
+    "story": ""
+  },
   "services_section": {
     "title": "",
     "description": "",
-    "features": [
-      ""
-    ],
-    "stats": {
-      "clients_served": 0,
-      "happy_customers": 0,
-      "years_in_business": 0
-    }
+    "features": []
   },
-  "deals": [
-    {
-      "id": "",
-      "title": "",
-      "description": "",
-      "discount": 0,
-      "image": ""
-    }
-  ],
+  "contact": {
+    "heading": "",
+    "subheading": "",
+    "address": "",
+    "phone": "",
+    "email": ""
+  },
   "footer": {
     "about": "",
     "links": [],

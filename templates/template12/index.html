@@ -228,8 +228,7 @@
         <div class="footer-col-head">Connect</div>
         <ul>
           {% set socials = (footer.social or footer.socials or []) if footer else [] %}
-          {% if socials %}{% for s in socials %}<li><a href="{{ s.url or '#' }}">{{ s.platform or s }}</a></li>{% endfor %}
-          {% else %}<li><a href="#">LinkedIn</a></li><li><a href="#">Instagram</a></li><li><a href="#">Facebook</a></li>{% endif %}
+          {% if socials %}{% for s in socials %}<li><a href="{{ s.url }}">{{ s.platform or s }}</a></li>{% endfor %}{% endif %}
         </ul>
       </div>
     </div>
