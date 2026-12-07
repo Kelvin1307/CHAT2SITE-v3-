@@ -67,6 +67,7 @@ def _init_auth_state():
         "auth_otp_delivery": "",
         "auth_error": "",
         "pending_guest_project": None,
+        "login_prompt_seen": False,
     }.items():
         if key not in st.session_state:
             st.session_state[key] = default
@@ -209,7 +210,7 @@ def _ensure_guest_project() -> None:
 
 
 def _render_auth_controls() -> None:
-    """Render account actions without blocking guest access to the builder."""
+    """Render account actions and prompt unauthenticated visitors to log in."""
     if _is_authenticated():
         left, right = st.columns([5, 1])
         with right:
@@ -219,9 +220,11 @@ def _render_auth_controls() -> None:
 
     _, right = st.columns([5, 1])
     with right:
-        with st.popover("Log in", width="stretch"):
-            if _s("auth_phase") != "otp":
-                screen_login()
+        login_clicked = st.button("Log in", key="btn_login_top", width="stretch")
+
+    if login_clicked or not _s("login_prompt_seen") or _s("auth_phase") == "otp":
+        _set("login_prompt_seen", True)
+        _show_login_dialog()
 
 
 def _start_chat_for_project(project: dict):
@@ -959,7 +962,7 @@ def screen_otp():
         back_clicked = st.button("Back", key="btn_otp_back", width="stretch")
 
     if back_clicked:
-        _set("auth_phase", "login")
+        _set("auth_phase", "chat")
         st.rerun()
 
     if verify_clicked:
@@ -987,6 +990,14 @@ def screen_otp():
 
     if _s("auth_error"):
         st.error(_s("auth_error"))
+
+
+@st.dialog("Log in")
+def _show_login_dialog():
+    if _s("auth_phase") == "otp":
+        screen_otp()
+    else:
+        screen_login()
 
 
 def screen_dashboard():
@@ -1229,12 +1240,6 @@ def screen_chat():
     _render_auth_controls()
     _render_chat_sidebar(proj)
 
-    if _s("auth_phase") == "otp":
-        with st.container(border=True):
-            st.info("Your OTP was sent. Enter it below to finish logging in.")
-            screen_otp()
-        st.divider()
-
     if _s("voice_call_mode"):
         _render_voice_call()
         return
@@ -1247,22 +1252,23 @@ def screen_chat():
     if _s("status"):
         st.info(_s("status"))
 
-    # Upload controls
-    with st.expander("Upload files", expanded=not _s("resume_processed")):
-        st.markdown("**Resume (PDF)** - for student portfolio")
-        resume_file = st.file_uploader(
-            "Upload PDF resume",
-            type=["pdf"],
-            key="resume_uploader",
-            label_visibility="collapsed",
-            help="Upload your PDF resume to auto-fill your portfolio details.",
-        )
-        if resume_file:
-            if _s("resume_processed"):
-                st.success("Resume already processed.")
-            elif st.button("Process Resume", key="btn_process_resume"):
-                _handle_resume_upload(resume_file)
-                st.rerun()
+    # Resume uploads are available only to signed-in users.
+    if _is_authenticated():
+        with st.expander("Upload files", expanded=not _s("resume_processed")):
+            st.markdown("**Resume (PDF)** - for student portfolio")
+            resume_file = st.file_uploader(
+                "Upload PDF resume",
+                type=["pdf"],
+                key="resume_uploader",
+                label_visibility="collapsed",
+                help="Upload your PDF resume to auto-fill your portfolio details.",
+            )
+            if resume_file:
+                if _s("resume_processed"):
+                    st.success("Resume already processed.")
+                elif st.button("Process Resume", key="btn_process_resume"):
+                    _handle_resume_upload(resume_file)
+                    st.rerun()
 
     # Chat form
     with st.form(key="chat_form", clear_on_submit=True):
