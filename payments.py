@@ -84,6 +84,7 @@ def create_publish_payment_link(user_id: str, project_id: str) -> dict:
         "reference_id": reference_id,
         "payment_link_id": link_id,
         "short_url": short_url,
+        "status": "pending",
     }
 
 

@@ -28,6 +28,7 @@ class PaymentLinkTests(unittest.TestCase):
         self.assertEqual(payload["currency"], "INR")
         self.assertFalse(payload["accept_partial"])
         self.assertEqual(result["payment_link_id"], "plink_test")
+        self.assertEqual(result["status"], "pending")
         self.assertEqual(
             save_payment.call_args.kwargs["reference_id"],
             payload["reference_id"],
