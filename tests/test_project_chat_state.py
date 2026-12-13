@@ -16,6 +16,18 @@ class SessionState(dict):
 
 
 class ProjectChatStateTests(unittest.TestCase):
+    def test_completed_payment_chat_message_contains_live_portfolio_link(self):
+        message = streamlit_app._completed_portfolio_payment_message({
+            "deployment": {
+                "live_url": "https://portfolio.netlify.app",
+            },
+        })
+
+        self.assertIn(
+            "[View your portfolio](https://portfolio.netlify.app)",
+            message,
+        )
+
     def test_open_project_restores_saved_chat_and_conversation(self):
         project = {
             "project_id": "project-1",

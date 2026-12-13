@@ -1353,6 +1353,16 @@ def _get_pending_portfolio_payment(project: dict) -> dict | None:
     return payment
 
 
+def _completed_portfolio_payment_message(project: dict) -> str:
+    live_url = (project.get("deployment") or {}).get("live_url", "")
+    if live_url.startswith("https://"):
+        return (
+            "This portfolio payment is complete. Here is your portfolio: "
+            f"[View your portfolio]({live_url})"
+        )
+    return "This portfolio payment is complete, but its verified live link is unavailable."
+
+
 def _append_paid_portfolio_link(project: dict, payment: dict, user_id: str) -> None:
     if (
         not _is_saved_project(project)
@@ -1494,10 +1504,7 @@ def screen_chat():
         display_text = re.sub(r"\[Complete payment\]\([^)]+\)", "Complete payment", text)
         if has_payment_prompt and not pending_payment:
             if _has_paid_portfolio_access(proj):
-                display_text = (
-                    "This portfolio payment is complete. Your portfolio link is available "
-                    "in this chat."
-                )
+                display_text = _completed_portfolio_payment_message(proj)
             else:
                 display_text = (
                     "This project's existing payment link is no longer available. "
