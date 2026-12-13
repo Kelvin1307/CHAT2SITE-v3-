@@ -1,4 +1,4 @@
-"""Razorpay Payment Links for per-publish charges."""
+"""Razorpay Payment Links for the portfolio resume-upload feature."""
 
 import hashlib
 import hmac
@@ -36,7 +36,7 @@ def _credentials() -> tuple[str, str]:
 
 
 def create_publish_payment_link(user_id: str, project_id: str) -> dict:
-    """Create and persist a fixed-price Razorpay Payment Link."""
+    """Create and persist the one-time portfolio resume-feature Payment Link."""
     callback_url = _setting("RAZORPAY_CALLBACK_URL")
     if not callback_url.startswith("https://"):
         raise RuntimeError(
@@ -50,7 +50,7 @@ def create_publish_payment_link(user_id: str, project_id: str) -> dict:
         "currency": "INR",
         "accept_partial": False,
         "reference_id": reference_id,
-        "description": "Chat2Site website publish",
+        "description": "Chat2Site portfolio resume upload feature",
         "expire_by": int(time.time()) + 1800,
         "notify": {"sms": False, "email": False},
         "reminder_enable": False,

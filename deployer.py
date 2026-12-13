@@ -32,6 +32,8 @@ def get_netlify_auth_token() -> str:
 
 NETLIFY_API = "https://api.netlify.com/api/v1"
 NETLIFY_SITE_NAME_MAX_LENGTH = 63
+DEPLOY_READY_TIMEOUT = 120
+DEPLOY_POLL_INTERVAL = 2
 
 
 def _headers():
@@ -61,6 +63,32 @@ def _collect_site_files(folder: str | Path) -> tuple[Path, dict[str, str]]:
         if path.is_file()
     }
     return base, files
+
+
+def _wait_for_deploy(deploy_id: str) -> None:
+    deadline = time.monotonic() + DEPLOY_READY_TIMEOUT
+    while True:
+        response = requests.get(
+            f"{NETLIFY_API}/deploys/{deploy_id}",
+            headers=_headers(),
+            timeout=20,
+        )
+        response.raise_for_status()
+        state = response.json().get("state")
+        if state == "ready":
+            return
+        if state in {"error", "rejected", "canceled"}:
+            raise RuntimeError(f"Netlify deployment failed with state {state!r}.")
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Timed out waiting for Netlify to finish the deployment.")
+        time.sleep(DEPLOY_POLL_INTERVAL)
+
+
+def _verify_live_site(site_url: str) -> None:
+    response = requests.get(site_url, timeout=20)
+    response.raise_for_status()
+    if not response.content:
+        raise RuntimeError("Netlify returned an empty website.")
 
 
 def _normalize_site_name(name: str) -> str:
@@ -155,12 +183,16 @@ def deploy_site(folder: str, business_name: str | None = None) -> tuple[str, str
                 continue
 
             with open(full_path, "rb") as f:
-                requests.put(
+                upload = requests.put(
                     f"{NETLIFY_API}/deploys/{deploy_id}/files/{file_hash}",
                     headers={"Authorization": f"Bearer {get_netlify_auth_token()}"},
-                    data=f.read()
+                    data=f.read(),
+                    timeout=20,
                 )
+                upload.raise_for_status()
 
+        _wait_for_deploy(deploy_id)
+        _verify_live_site(site_url)
         return site_url, site_id
     except (requests.RequestException, RuntimeError, KeyError, ValueError) as exc:
         index_file = base / "index.html"
@@ -206,17 +238,23 @@ def deploy_to_existing_site(netlify_site_id: str, folder: str) -> str:
         if not full_path.exists():
             continue
         with open(full_path, "rb") as f:
-            requests.put(
+            upload = requests.put(
                 f"{NETLIFY_API}/deploys/{deploy_id}/files/{file_hash}",
                 headers={"Authorization": f"Bearer {get_netlify_auth_token()}"},
                 data=f.read(),
+                timeout=20,
             )
+            upload.raise_for_status()
 
+    _wait_for_deploy(deploy_id)
     # Return the site URL (unchanged from the original deploy)
     site_resp = requests.get(
         f"{NETLIFY_API}/sites/{netlify_site_id}",
         headers=_headers(),
+        timeout=20,
     )
     site_resp.raise_for_status()
-    return site_resp.json().get("url", f"https://{netlify_site_id}.netlify.app")
+    site_url = site_resp.json().get("url", f"https://{netlify_site_id}.netlify.app")
+    _verify_live_site(site_url)
+    return site_url
 

@@ -58,11 +58,40 @@ After deployment:
    RAZORPAY_CALLBACK_URL = "https://your-app-name.streamlit.app/"
    ```
    Set the callback to the app's public HTTPS URL. Keep the Key Secret server-side; never put it in frontend code or commit it to Git.
-4. Test with Razorpay's test payment methods. The app verifies Razorpay's signed redirect and fetches the Payment Link from Razorpay before deploying.
+4. Test with Razorpay's test payment methods. The app verifies Razorpay's signed redirect and fetches the Payment Link from Razorpay before confirming the portfolio purchase.
 5. After testing, activate the account and replace both test credentials with **Live Mode** API keys in Streamlit secrets. Do not mix test and live keys.
 6. Confirm your settlement bank account, KYC/business and website/app details, customer support contact, and required policies are complete. Check fees, settlement timing, and applicable tax/compliance requirements with Razorpay or your accountant.
 
-Each publish or update by a signed-in user for a saved project costs ₹9. Guests keep the existing unpaid publish behavior. A verified payment can be retried for that project if deployment fails; successful deployments consume it.
+Business websites are free to publish and update. The one-time ₹9 charge applies only
+to a portfolio project that used resume upload. The app first creates and verifies
+the named Netlify site, then sends one payment link in that project's chat. After
+payment, the live portfolio link appears in chat. Later edits update the same Netlify
+site at no additional charge. A project cannot create a replacement payment link.
+
+## Public policies and merchant details
+
+The app's multipage navigation exposes Terms and Conditions, Privacy Policy,
+Refund and Cancellation Policy, and Contact and Service Details to visitors.
+Before requesting Razorpay Live Mode, add the following real merchant details to
+Streamlit Cloud **Settings → Secrets** (or the local `.streamlit/secrets.toml`):
+
+```toml
+BUSINESS_LEGAL_NAME = "Your legal name or registered business name"
+BUSINESS_ADDRESS = "Your business address"
+SUPPORT_EMAIL = "support@example.com"
+SUPPORT_PHONE = "+<country code><support number>"
+```
+
+These values appear on the public policy pages. Do not leave sample values in
+production; the legal name, address, support email, and phone should match your
+merchant and Razorpay account details. Razorpay may also require your website URL,
+business category, KYC, bank, tax, and other information. Live activation is
+reviewed by Razorpay and is not guaranteed by adding policy pages.
+
+The refund policy states that completed payments are non-refundable, while
+preserving remedies required by applicable law and correction of duplicate or
+incorrect charges. Have the terms and privacy disclosures reviewed for the
+jurisdictions where you operate and serve customers before launch.
 
 ## Done! 🚀
 Your app is now deployed and using secrets securely.

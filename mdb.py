@@ -362,7 +362,19 @@ def get_publish_payment(reference_id: str) -> dict | None:
 
 def get_paid_publish_payment(user_id: str, project_id: str) -> dict | None:
     return _publish_payments().find_one(
-        {"user_id": user_id, "project_id": project_id, "status": "paid"},
+        {
+            "user_id": user_id,
+            "project_id": project_id,
+            "status": {"$in": ["paid", "completed"]},
+        },
+        sort=[("created_at", DESCENDING)],
+    )
+
+
+def get_project_publish_payment(user_id: str, project_id: str) -> dict | None:
+    """Return the single project payment record, regardless of payment status."""
+    return _publish_payments().find_one(
+        {"user_id": user_id, "project_id": project_id},
         sort=[("created_at", DESCENDING)],
     )
 
