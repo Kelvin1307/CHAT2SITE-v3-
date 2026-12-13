@@ -159,3 +159,62 @@ def verify_publish_callback(callback: dict, user_id: str) -> dict:
     payment["status"] = "paid"
     payment["callback_just_verified"] = True
     return payment
+
+
+def verify_existing_publish_payment(user_id: str, project_id: str) -> dict:
+    """Check a project's existing Razorpay link directly when its redirect was missed."""
+    payment = mdb.get_project_publish_payment(user_id, project_id)
+    if payment is None:
+        raise ValueError("There is no payment link for this project.")
+    if payment.get("status") in {"paid", "completed"}:
+        return payment
+    if payment.get("status") != "pending":
+        raise ValueError("This project's payment link is no longer pending.")
+
+    response = requests.get(
+        f"{RAZORPAY_API_URL}/payment_links/{payment['payment_link_id']}",
+        auth=_credentials(),
+        timeout=20,
+    )
+    response.raise_for_status()
+    link = response.json()
+    if (
+        link.get("id") != payment["payment_link_id"]
+        or link.get("reference_id") != payment["reference_id"]
+        or link.get("amount") != PUBLISH_AMOUNT_PAISE
+        or link.get("currency") != "INR"
+    ):
+        raise ValueError("Razorpay payment details do not match this project's charge.")
+
+    if link.get("status") != "paid":
+        payment["gateway_status"] = link.get("status", "unknown")
+        return payment
+
+    amount_paid = link.get("amount_paid")
+    if amount_paid is not None and amount_paid != PUBLISH_AMOUNT_PAISE:
+        raise ValueError("Razorpay has not confirmed the full portfolio payment.")
+
+    payment_details = link.get("payments") or []
+    payment_id = next(
+        (
+            detail.get("payment_id") or detail.get("id")
+            for detail in payment_details
+            if isinstance(detail, dict)
+            and (detail.get("payment_id") or detail.get("id"))
+        ),
+        None,
+    )
+    marked = mdb.mark_publish_payment_paid(
+        reference_id=payment["reference_id"],
+        user_id=user_id,
+        payment_id=payment_id,
+    )
+    if not marked:
+        latest_payment = mdb.get_publish_payment(payment["reference_id"])
+        if latest_payment and latest_payment.get("status") in {"paid", "completed"}:
+            return latest_payment
+        raise RuntimeError("The verified payment could not be saved to this project.")
+
+    payment["status"] = "paid"
+    payment["payment_id"] = payment_id
+    return payment

@@ -391,21 +391,23 @@ def get_pending_publish_payment(user_id: str, project_id: str) -> dict | None:
     )
 
 
-def mark_publish_payment_paid(reference_id: str, user_id: str, payment_id: str) -> bool:
+def mark_publish_payment_paid(
+    reference_id: str, user_id: str, payment_id: str | None
+) -> bool:
     """Move a verified charge to paid without overwriting a completed payment."""
+    updates = {
+        "status": "paid",
+        "paid_at": datetime.datetime.utcnow(),
+    }
+    if payment_id:
+        updates["payment_id"] = payment_id
     result = _publish_payments().update_one(
         {
             "reference_id": reference_id,
             "user_id": user_id,
             "status": "pending",
         },
-        {
-            "$set": {
-                "status": "paid",
-                "payment_id": payment_id,
-                "paid_at": datetime.datetime.utcnow(),
-            }
-        },
+        {"$set": updates},
     )
     return result.modified_count == 1
 

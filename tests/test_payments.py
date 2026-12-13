@@ -108,6 +108,69 @@ class PaymentLinkTests(unittest.TestCase):
 
         get_payment_link.assert_not_called()
 
+    def test_manual_check_marks_server_confirmed_payment_paid(self):
+        payment = {
+            "reference_id": "publish_test",
+            "user_id": "user-1",
+            "project_id": "project-1",
+            "payment_link_id": "plink_test",
+            "amount_paise": 900,
+            "status": "pending",
+        }
+        response = Mock()
+        response.json.return_value = {
+            "id": "plink_test",
+            "reference_id": "publish_test",
+            "status": "paid",
+            "amount": 900,
+            "amount_paid": 900,
+            "currency": "INR",
+            "payments": [{"payment_id": "pay_test"}],
+        }
+        with (
+            patch.object(payments, "_credentials", return_value=("key_id", "secret")),
+            patch.object(payments.mdb, "get_project_publish_payment", return_value=payment),
+            patch.object(payments.mdb, "mark_publish_payment_paid", return_value=True) as mark_paid,
+            patch.object(payments.requests, "get", return_value=response),
+        ):
+            verified = payments.verify_existing_publish_payment("user-1", "project-1")
+
+        self.assertEqual(verified["status"], "paid")
+        mark_paid.assert_called_once_with(
+            reference_id="publish_test",
+            user_id="user-1",
+            payment_id="pay_test",
+        )
+
+    def test_manual_check_does_not_mark_unpaid_link(self):
+        payment = {
+            "reference_id": "publish_test",
+            "user_id": "user-1",
+            "project_id": "project-1",
+            "payment_link_id": "plink_test",
+            "amount_paise": 900,
+            "status": "pending",
+        }
+        response = Mock()
+        response.json.return_value = {
+            "id": "plink_test",
+            "reference_id": "publish_test",
+            "status": "created",
+            "amount": 900,
+            "currency": "INR",
+        }
+        with (
+            patch.object(payments, "_credentials", return_value=("key_id", "secret")),
+            patch.object(payments.mdb, "get_project_publish_payment", return_value=payment),
+            patch.object(payments.mdb, "mark_publish_payment_paid") as mark_paid,
+            patch.object(payments.requests, "get", return_value=response),
+        ):
+            verified = payments.verify_existing_publish_payment("user-1", "project-1")
+
+        self.assertEqual(verified["status"], "pending")
+        self.assertEqual(verified["gateway_status"], "created")
+        mark_paid.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

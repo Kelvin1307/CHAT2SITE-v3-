@@ -1353,6 +1353,37 @@ def _get_pending_portfolio_payment(project: dict) -> dict | None:
     return payment
 
 
+def _append_paid_portfolio_link(project: dict, payment: dict, user_id: str) -> None:
+    if (
+        not _is_saved_project(project)
+        or project.get("project_type") != "student_portfolio"
+        or not project.get("resume_uploaded")
+    ):
+        raise ValueError("This payment does not belong to a resume-upload portfolio.")
+
+    deployment = project.get("deployment") or {}
+    live_url = deployment.get("live_url", "")
+    if (
+        not deployment.get("is_published")
+        or not deployment.get("netlify_site_id")
+        or not live_url.startswith("https://")
+    ):
+        raise ValueError("The verified portfolio deployment is unavailable.")
+
+    mdb.complete_publish_payment(payment["reference_id"], user_id)
+    message = (
+        f"Thanks for your purchase! Here is your portfolio: "
+        f"[View your portfolio]({live_url})"
+    )
+    st.session_state.chat_history.append(("assistant", message))
+    st.session_state.conversation.append({"role": "assistant", "content": message})
+    _set("portfolio_payment_url", "")
+    _set("portfolio_payment_terms_agreed", False)
+    _set("show_portfolio_payment_dialog", False)
+    _persist_active_project()
+    st.success("Payment confirmed. Your portfolio link is now in the project chat.")
+
+
 @st.dialog("Agree to continue to payment")
 def _show_portfolio_payment_dialog() -> None:
     payment_url = _s("portfolio_payment_url", "")
@@ -1482,6 +1513,26 @@ def screen_chat():
                 _set("portfolio_payment_terms_agreed", False)
                 _set("show_portfolio_payment_dialog", True)
                 st.rerun()
+            if st.button(
+                "I've paid — verify and show my portfolio",
+                key=f"verify_portfolio_payment_{proj['project_id']}_{index}",
+            ):
+                user_id = _s("auth_user")["user_id"]
+                try:
+                    with st.spinner("Checking your payment with Razorpay..."):
+                        payment = payments.verify_existing_publish_payment(
+                            user_id, proj["project_id"]
+                        )
+                    if payment.get("status") not in {"paid", "completed"}:
+                        st.info(
+                            "Razorpay hasn't confirmed this payment yet. Wait a moment "
+                            "and check again; don't pay a second time."
+                        )
+                    else:
+                        _append_paid_portfolio_link(proj, payment, user_id)
+                        st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not verify the payment: {exc}")
 
     if _s("show_portfolio_payment_dialog"):
         _show_portfolio_payment_dialog()
@@ -1528,27 +1579,11 @@ def _handle_razorpay_callback() -> None:
             "payment. Contact support if you were charged."
         )
         return
-    deployment = project.get("deployment") or {}
-    live_url = deployment.get("live_url", "")
-    if (
-        not deployment.get("is_published")
-        or not deployment.get("netlify_site_id")
-        or not live_url.startswith("https://")
-    ):
-        st.error(
-            "Payment was verified, but the portfolio deployment is unavailable. "
-            "Please contact support with your payment reference."
-        )
-        return
-
     _start_chat_for_project(project)
-
-    mdb.complete_publish_payment(payment["reference_id"], user_id)
-    message = f"Thanks for your purchase! Here is your portfolio: [View your portfolio]({live_url})"
-    st.session_state.chat_history.append(("assistant", message))
-    st.session_state.conversation.append({"role": "assistant", "content": message})
-    _persist_active_project()
-    st.success("Payment confirmed. Your portfolio link is now in the project chat.")
+    try:
+        _append_paid_portfolio_link(project, payment, user_id)
+    except Exception as exc:
+        st.error(f"Payment was verified, but the portfolio link could not be shown: {exc}")
 
 
 # ---------------------------------------------------------------------------
