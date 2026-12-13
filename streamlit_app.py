@@ -114,6 +114,8 @@ def _reset_chat():
         "voice_last_recording_id", "voice_error",
         "project_type", "selected_template_id", "template_selection_pending",
         "portfolio_data", "resume_processed", "resume_pdf_bytes",
+        "portfolio_payment_url", "portfolio_payment_terms_agreed",
+        "show_portfolio_payment_dialog",
     ]:
         if key in st.session_state:
             del st.session_state[key]
@@ -669,10 +671,8 @@ def run_publish() -> None:
             elif payment and payment.get("status") == "pending":
                 message = (
                     "Your portfolio is created and verified on Netlify. "
-                    "Complete the one-time ₹9 resume-upload portfolio feature purchase here: "
-                    f"[Complete payment]({payment['short_url']}). "
-                    "Before paying, review **Terms and Conditions** and the "
-                    "**Refund and Cancellation Policy** in the app navigation."
+                    "Complete the one-time ₹9 resume-upload portfolio feature purchase "
+                    "using the **Complete payment** button below."
                 )
                 expires_at = payment.get("expires_at")
                 if expires_at and expires_at <= datetime.datetime.utcnow():
@@ -1337,6 +1337,58 @@ def _render_chat_sidebar(proj: dict) -> None:
         _logout()
 
 
+def _get_pending_portfolio_payment(project: dict) -> dict | None:
+    if not project.get("resume_uploaded") or not _is_saved_project(project):
+        return None
+
+    payment = mdb.get_project_publish_payment(
+        project["user_id"], project["project_id"]
+    )
+    if not payment or payment.get("status") != "pending":
+        return None
+
+    expires_at = payment.get("expires_at")
+    if expires_at and expires_at <= datetime.datetime.utcnow():
+        return None
+    return payment
+
+
+@st.dialog("Agree to continue to payment")
+def _show_portfolio_payment_dialog() -> None:
+    payment_url = _s("portfolio_payment_url", "")
+    if not payment_url:
+        st.error("The payment link is unavailable. Return to the project chat and try again.")
+        return
+
+    st.markdown(
+        "Your portfolio has already been created and verified. Review the policies "
+        "before continuing to Razorpay."
+    )
+    st.page_link(
+        "pages/1_Terms_and_Conditions.py",
+        label="Read Terms and Conditions",
+    )
+    st.page_link(
+        "pages/3_Refund_and_Cancellation_Policy.py",
+        label="Read Refund and Cancellation Policy",
+    )
+    agreed = st.checkbox(
+        "I have read and agree to the Terms and Conditions and Refund and Cancellation Policy.",
+        key="portfolio_payment_terms_agreed",
+    )
+    st.link_button(
+        "Agree and continue to payment",
+        payment_url,
+        type="primary",
+        disabled=not agreed,
+    )
+    if st.button("Cancel", key="cancel_portfolio_payment"):
+        _set("portfolio_payment_url", "")
+        _set("portfolio_payment_terms_agreed", False)
+        _set("show_portfolio_payment_dialog", False)
+        st.rerun()
+
+
 def screen_chat():
     """Main website-building chat screen."""
     proj = _s("active_project")
@@ -1399,8 +1451,40 @@ def screen_chat():
         _render_template_cards(_s("project_type", "business"))
 
     st.divider()
-    for role, text in st.session_state.chat_history:
-        format_message(role, text)
+    pending_payment = _get_pending_portfolio_payment(proj)
+    for index, (role, text) in enumerate(st.session_state.chat_history):
+        has_payment_prompt = (
+            role == "assistant"
+            and (
+                "one-time ₹9 resume-upload portfolio feature purchase" in text
+                or "[Complete payment](" in text
+            )
+        )
+        display_text = re.sub(r"\[Complete payment\]\([^)]+\)", "Complete payment", text)
+        if has_payment_prompt and not pending_payment:
+            if _has_paid_portfolio_access(proj):
+                display_text = (
+                    "This portfolio payment is complete. Your portfolio link is available "
+                    "in this chat."
+                )
+            else:
+                display_text = (
+                    "This project's existing payment link is no longer available. "
+                    "Please contact support; a replacement link will not be created."
+                )
+        format_message(role, display_text)
+        if has_payment_prompt and pending_payment:
+            if st.button(
+                "Complete payment",
+                key=f"complete_portfolio_payment_{proj['project_id']}_{index}",
+            ):
+                _set("portfolio_payment_url", pending_payment["short_url"])
+                _set("portfolio_payment_terms_agreed", False)
+                _set("show_portfolio_payment_dialog", True)
+                st.rerun()
+
+    if _s("show_portfolio_payment_dialog"):
+        _show_portfolio_payment_dialog()
 
 
 def _handle_razorpay_callback() -> None:
