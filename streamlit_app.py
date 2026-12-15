@@ -340,9 +340,31 @@ def _format_site_data(sd: dict) -> str:
 # Chat helpers
 # ---------------------------------------------------------------------------
 
-def format_message(role: str, content: str) -> None:
+def format_message(role: str, content: str, key: str | None = None) -> None:
     if role == "assistant":
-        st.markdown(f"**Chat2Site:** {content}")
+        portfolio_link = re.search(
+            r"\[View your portfolio\]\((https?://[^)\s]+)\)",
+            content,
+        )
+        if portfolio_link:
+            url = portfolio_link.group(1)
+            message = (
+                content[:portfolio_link.start()].rstrip()
+                + content[portfolio_link.end():]
+            ).strip()
+            st.markdown(f"**Chat2Site:** {message}")
+            link_column, copy_column = st.columns([1, 2])
+            with link_column:
+                st.link_button(
+                    "View your portfolio",
+                    url,
+                    key=f"{key}_portfolio_link" if key else None,
+                )
+            with copy_column:
+                st.caption("Copy link")
+                st.code(url, language=None)
+        else:
+            st.markdown(f"**Chat2Site:** {content}")
     else:
         st.markdown(f"**You:** {content}")
 
@@ -1353,9 +1375,26 @@ def _get_pending_portfolio_payment(project: dict) -> dict | None:
     return payment
 
 
+def _portfolio_live_url(project: dict) -> str:
+    deployment = project.get("deployment") or {}
+    live_url = deployment.get("live_url", "")
+    active_project = _s("active_project") or {}
+    session_url = _s("publish_url", "")
+    if (
+        not live_url.startswith("https://")
+        and deployment.get("is_published")
+        and deployment.get("netlify_site_id")
+        and project.get("project_id")
+        and active_project.get("project_id") == project.get("project_id")
+        and session_url.startswith("https://")
+    ):
+        live_url = session_url
+    return live_url if live_url.startswith("https://") else ""
+
+
 def _completed_portfolio_payment_message(project: dict) -> str:
-    live_url = (project.get("deployment") or {}).get("live_url", "")
-    if live_url.startswith("https://"):
+    live_url = _portfolio_live_url(project)
+    if live_url:
         return (
             "This portfolio payment is complete. Here is your portfolio: "
             f"[View your portfolio]({live_url})"
@@ -1372,11 +1411,11 @@ def _append_paid_portfolio_link(project: dict, payment: dict, user_id: str) -> N
         raise ValueError("This payment does not belong to a resume-upload portfolio.")
 
     deployment = project.get("deployment") or {}
-    live_url = deployment.get("live_url", "")
+    live_url = _portfolio_live_url(project)
     if (
         not deployment.get("is_published")
         or not deployment.get("netlify_site_id")
-        or not live_url.startswith("https://")
+        or not live_url
     ):
         raise ValueError("The verified portfolio deployment is unavailable.")
 
@@ -1479,13 +1518,6 @@ def screen_chat():
     elif _s("resume_processed"):
         st.info("A resume has already been uploaded for this project.")
 
-    # Chat form
-    with st.form(key="chat_form", clear_on_submit=True):
-        user_input = st.text_input("Your message", value="", key="user_input_field")
-        submit = st.form_submit_button("Send")
-        if submit and user_input:
-            handle_user_input(user_input)
-
     # Template cards (shown when pending)
     if _s("template_selection_pending"):
         st.divider()
@@ -1493,53 +1525,63 @@ def screen_chat():
 
     st.divider()
     pending_payment = _get_pending_portfolio_payment(proj)
-    for index, (role, text) in enumerate(st.session_state.chat_history):
-        has_payment_prompt = (
-            role == "assistant"
-            and (
-                "one-time ₹9 resume-upload portfolio feature purchase" in text
-                or "[Complete payment](" in text
-            )
-        )
-        display_text = re.sub(r"\[Complete payment\]\([^)]+\)", "Complete payment", text)
-        if has_payment_prompt and not pending_payment:
-            if _has_paid_portfolio_access(proj):
-                display_text = _completed_portfolio_payment_message(proj)
-            else:
-                display_text = (
-                    "This project's existing payment link is no longer available. "
-                    "Please contact support; a replacement link will not be created."
+    with st.container(height=420, border=True):
+        for index in reversed(range(len(st.session_state.chat_history))):
+            role, text = st.session_state.chat_history[index]
+            has_payment_prompt = (
+                role == "assistant"
+                and (
+                    "one-time ₹9 resume-upload portfolio feature purchase" in text
+                    or "[Complete payment](" in text
                 )
-        format_message(role, display_text)
-        if has_payment_prompt and pending_payment:
-            if st.button(
-                "Complete payment",
-                key=f"complete_portfolio_payment_{proj['project_id']}_{index}",
-            ):
-                _set("portfolio_payment_url", pending_payment["short_url"])
-                _set("portfolio_payment_terms_agreed", False)
-                _set("show_portfolio_payment_dialog", True)
-                st.rerun()
-            if st.button(
-                "I've paid — verify and show my portfolio",
-                key=f"verify_portfolio_payment_{proj['project_id']}_{index}",
-            ):
-                user_id = _s("auth_user")["user_id"]
-                try:
-                    with st.spinner("Checking your payment with Razorpay..."):
-                        payment = payments.verify_existing_publish_payment(
-                            user_id, proj["project_id"]
-                        )
-                    if payment.get("status") not in {"paid", "completed"}:
-                        st.info(
-                            "Razorpay hasn't confirmed this payment yet. Wait a moment "
-                            "and check again; don't pay a second time."
-                        )
-                    else:
-                        _append_paid_portfolio_link(proj, payment, user_id)
-                        st.rerun()
-                except Exception as exc:
-                    st.error(f"Could not verify the payment: {exc}")
+            )
+            display_text = re.sub(
+                r"\[Complete payment\]\([^)]+\)", "Complete payment", text
+            )
+            if has_payment_prompt and not pending_payment:
+                if _has_paid_portfolio_access(proj):
+                    display_text = _completed_portfolio_payment_message(proj)
+                else:
+                    display_text = (
+                        "This project's existing payment link is no longer available. "
+                        "Please contact support; a replacement link will not be created."
+                    )
+            format_message(role, display_text, key=f"chat_message_{index}")
+            if has_payment_prompt and pending_payment:
+                if st.button(
+                    "Complete payment",
+                    key=f"complete_portfolio_payment_{proj['project_id']}_{index}",
+                ):
+                    _set("portfolio_payment_url", pending_payment["short_url"])
+                    _set("portfolio_payment_terms_agreed", False)
+                    _set("show_portfolio_payment_dialog", True)
+                    st.rerun()
+                if st.button(
+                    "I've paid — verify and show my portfolio",
+                    key=f"verify_portfolio_payment_{proj['project_id']}_{index}",
+                ):
+                    user_id = _s("auth_user")["user_id"]
+                    try:
+                        with st.spinner("Checking your payment with Razorpay..."):
+                            payment = payments.verify_existing_publish_payment(
+                                user_id, proj["project_id"]
+                            )
+                        if payment.get("status") not in {"paid", "completed"}:
+                            st.info(
+                                "Razorpay hasn't confirmed this payment yet. Wait a moment "
+                                "and check again; don't pay a second time."
+                            )
+                        else:
+                            _append_paid_portfolio_link(proj, payment, user_id)
+                            st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not verify the payment: {exc}")
+
+    with st.form(key="chat_form", clear_on_submit=True):
+        user_input = st.text_input("Your message", value="", key="user_input_field")
+        submit = st.form_submit_button("Send")
+        if submit and user_input:
+            handle_user_input(user_input)
 
     if _s("show_portfolio_payment_dialog"):
         _show_portfolio_payment_dialog()

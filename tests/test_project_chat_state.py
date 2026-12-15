@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import streamlit_app
 
@@ -27,6 +27,57 @@ class ProjectChatStateTests(unittest.TestCase):
             "[View your portfolio](https://portfolio.netlify.app)",
             message,
         )
+
+    def test_completed_payment_uses_current_projects_verified_session_url(self):
+        project = {
+            "project_id": "project-1",
+            "deployment": {
+                "is_published": True,
+                "netlify_site_id": "site-1",
+            },
+        }
+        state = SessionState({
+            "active_project": {"project_id": "project-1"},
+            "publish_url": "https://portfolio.netlify.app",
+        })
+
+        with patch.object(streamlit_app.st, "session_state", state):
+            message = streamlit_app._completed_portfolio_payment_message(project)
+
+        self.assertIn(
+            "[View your portfolio](https://portfolio.netlify.app)",
+            message,
+        )
+
+    def test_portfolio_message_renders_link_and_copyable_url(self):
+        link_column = MagicMock()
+        copy_column = MagicMock()
+        message = (
+            "Thanks for your purchase! Here is your portfolio: "
+            "[View your portfolio](https://portfolio.netlify.app)"
+        )
+
+        with (
+            patch.object(streamlit_app.st, "markdown") as markdown,
+            patch.object(
+                streamlit_app.st, "columns", return_value=(link_column, copy_column)
+            ),
+            patch.object(streamlit_app.st, "link_button") as link_button,
+            patch.object(streamlit_app.st, "caption") as caption,
+            patch.object(streamlit_app.st, "code") as code,
+        ):
+            streamlit_app.format_message("assistant", message, key="message_1")
+
+        markdown.assert_called_once_with(
+            "**Chat2Site:** Thanks for your purchase! Here is your portfolio:"
+        )
+        link_button.assert_called_once_with(
+            "View your portfolio",
+            "https://portfolio.netlify.app",
+            key="message_1_portfolio_link",
+        )
+        caption.assert_called_once_with("Copy link")
+        code.assert_called_once_with("https://portfolio.netlify.app", language=None)
 
     def test_open_project_restores_saved_chat_and_conversation(self):
         project = {
