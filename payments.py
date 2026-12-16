@@ -1,4 +1,4 @@
-"""Razorpay Payment Links for the portfolio resume-upload feature."""
+"""Razorpay Payment Links for publishing links on subsequent projects."""
 
 import hashlib
 import hmac
@@ -50,7 +50,7 @@ def create_publish_payment_link(user_id: str, project_id: str) -> dict:
         "currency": "INR",
         "accept_partial": False,
         "reference_id": reference_id,
-        "description": "Chat2Site portfolio resume upload feature",
+        "description": "Chat2Site project publishing link",
         "expire_by": int(time.time()) + 1800,
         "notify": {"sms": False, "email": False},
         "reminder_enable": False,

@@ -62,11 +62,11 @@ After deployment:
 5. After testing, activate the account and replace both test credentials with **Live Mode** API keys in Streamlit secrets. Do not mix test and live keys.
 6. Confirm your settlement bank account, KYC/business and website/app details, customer support contact, and required policies are complete. Check fees, settlement timing, and applicable tax/compliance requirements with Razorpay or your accountant.
 
-Business websites are free to publish and update. The one-time ₹9 charge applies only
-to a portfolio project that used resume upload. The app first creates and verifies
-the named Netlify site, then sends one payment link in that project's chat. After
-payment, the live portfolio link appears in chat. Later edits update the same Netlify
-site at no additional charge. A project cannot create a replacement payment link.
+The first saved project on an account is free to publish and reveal its live link.
+For each subsequent project, the app creates and verifies the named Netlify site,
+then sends a ₹9 payment link in that project's chat. After payment, the live site
+link appears in chat. Later edits update the same Netlify site at no additional
+charge. A project cannot create a replacement payment link.
 
 ## Public policies and merchant details
 

@@ -117,6 +117,7 @@ def create_user(phone_number: str) -> dict:
         "created_at": now,
         "last_login_at": now,
         "status": "active",
+        "first_project_id": None,
     }
     _users().insert_one(doc)
     return doc
@@ -155,6 +156,7 @@ def get_or_create_google_user(google_sub: str, email: str | None, display_name: 
             "google_sub": google_sub,
             "created_at": now,
             "status": "active",
+            "first_project_id": None,
         },
     }
 
@@ -249,6 +251,54 @@ def _projects():
     return get_database()["projects"]
 
 
+def _first_project_id(user_id: str) -> str | None:
+    """Return and persist the account's first project id for legacy users."""
+    users = _users()
+    user = users.find_one({"user_id": user_id})
+    if user is None:
+        raise ValueError("The project owner account could not be found.")
+
+    first_project_id = user.get("first_project_id")
+    if first_project_id:
+        return first_project_id
+
+    first_project = _projects().find_one(
+        {"user_id": user_id},
+        sort=[("created_at", 1)],
+    )
+    if first_project:
+        first_project_id = first_project["project_id"]
+    elif "first_project_id" not in user:
+        old_payment = _publish_payments().find_one(
+            {"user_id": user_id},
+            sort=[("created_at", 1)],
+        )
+        first_project_id = (old_payment or {}).get("project_id")
+    else:
+        return None
+
+    if not first_project_id:
+        return None
+
+    users.update_one(
+        {
+            "user_id": user_id,
+            "$or": [
+                {"first_project_id": {"$exists": False}},
+                {"first_project_id": None},
+            ],
+        },
+        {"$set": {"first_project_id": first_project_id}},
+    )
+    user = users.find_one({"user_id": user_id})
+    return (user or {}).get("first_project_id") or first_project_id
+
+
+def is_first_project(user_id: str, project_id: str) -> bool:
+    """Whether this project is the account's permanently recorded first project."""
+    return _first_project_id(user_id) == project_id
+
+
 def create_project(
     user_id: str,
     project_name: str,
@@ -261,8 +311,30 @@ def create_project(
     if project_type not in {"business", "student_portfolio"}:
         raise ValueError("project_type must be 'business' or 'student_portfolio'.")
     now = datetime.datetime.utcnow()
+    project_id = str(uuid.uuid4())
+    first_project_id = _first_project_id(user_id)
+    if first_project_id is None:
+        result = _users().update_one(
+            {
+                "user_id": user_id,
+                "$or": [
+                    {"first_project_id": {"$exists": False}},
+                    {"first_project_id": None},
+                ],
+            },
+            {
+                "$set": {
+                    "first_project_id": project_id,
+                    "first_project_created_at": now,
+                }
+            },
+        )
+        if result.modified_count:
+            first_project_id = project_id
+        else:
+            first_project_id = _first_project_id(user_id)
     doc = {
-        "project_id": str(uuid.uuid4()),
+        "project_id": project_id,
         "user_id": user_id,
         "project_name": project_name,
         "project_type": project_type,
@@ -290,7 +362,10 @@ def get_projects_by_user(user_id: str) -> list[dict]:
         {"user_id": user_id},
         sort=[("updated_at", DESCENDING)],
     )
-    return list(cursor)
+    projects = list(cursor)
+    if projects:
+        _first_project_id(user_id)
+    return projects
 
 
 def get_project(project_id: str, user_id: str) -> dict | None:

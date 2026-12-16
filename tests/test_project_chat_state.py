@@ -24,7 +24,7 @@ class ProjectChatStateTests(unittest.TestCase):
         })
 
         self.assertIn(
-            "[View your portfolio](https://portfolio.netlify.app)",
+            "[View your site](https://portfolio.netlify.app)",
             message,
         )
 
@@ -45,7 +45,7 @@ class ProjectChatStateTests(unittest.TestCase):
             message = streamlit_app._completed_portfolio_payment_message(project)
 
         self.assertIn(
-            "[View your portfolio](https://portfolio.netlify.app)",
+            "[View your site](https://portfolio.netlify.app)",
             message,
         )
 
@@ -111,6 +111,55 @@ class ProjectChatStateTests(unittest.TestCase):
             ],
         )
 
+    def test_open_project_synchronizes_mismatched_persisted_transcripts(self):
+        project = {
+            "project_id": "project-1",
+            "user_id": "user-1",
+            "project_name": "Saved site",
+            "project_type": "business",
+            "chat_history": [["assistant", "Welcome"]],
+            "conversation": [
+                {"role": "assistant", "content": "Welcome"},
+                {"role": "user", "content": "Keep this message"},
+            ],
+        }
+        state = SessionState({"auth_user": {"user_id": "user-1"}})
+        with (
+            patch.object(streamlit_app.st, "session_state", state),
+            patch.object(streamlit_app.core, "setup_llm", return_value=object()),
+            patch.object(streamlit_app.mdb, "update_project") as update_project,
+        ):
+            streamlit_app._start_chat_for_project(project)
+
+        updates = update_project.call_args.args[2]
+        self.assertEqual(
+            updates["chat_history"],
+            [["assistant", "Welcome"], ["user", "Keep this message"]],
+        )
+        self.assertEqual(updates["conversation"][-1]["content"], "Keep this message")
+
+    def test_restart_chat_persists_fresh_history_without_old_messages(self):
+        project = {
+            "project_id": "project-1",
+            "user_id": "user-1",
+            "project_name": "Saved site",
+            "project_type": "business",
+            "site_data": {},
+            "chat_history": [["user", "Old conversation"]],
+            "conversation": [{"role": "user", "content": "Old conversation"}],
+        }
+        state = SessionState({"auth_user": {"user_id": "user-1"}})
+        with (
+            patch.object(streamlit_app.st, "session_state", state),
+            patch.object(streamlit_app.core, "setup_llm", return_value=object()),
+            patch.object(streamlit_app.mdb, "update_project") as update_project,
+        ):
+            streamlit_app._start_chat_for_project(project, restore_history=False)
+
+        updates = update_project.call_args.args[2]
+        self.assertNotIn("Old conversation", [text for _, text in updates["chat_history"]])
+        self.assertEqual(updates["chat_history"][0][0], "assistant")
+
     def test_persist_active_project_saves_chat_transcript(self):
         project = {"project_id": "project-1", "user_id": "user-1"}
         state = SessionState({
@@ -167,21 +216,140 @@ class ProjectChatStateTests(unittest.TestCase):
         }
         with (
             patch.object(streamlit_app, "_is_saved_project", return_value=True),
+            patch.object(streamlit_app.mdb, "is_first_project", return_value=False),
             patch.object(streamlit_app.mdb, "get_paid_publish_payment", return_value=None),
         ):
             self.assertFalse(streamlit_app._has_paid_portfolio_access(project))
 
         with (
             patch.object(streamlit_app, "_is_saved_project", return_value=True),
+            patch.object(streamlit_app.mdb, "is_first_project", return_value=False),
             patch.object(streamlit_app.mdb, "get_paid_publish_payment", return_value={"status": "completed"}),
         ):
             self.assertTrue(streamlit_app._has_paid_portfolio_access(project))
+
+        with (
+            patch.object(streamlit_app, "_is_saved_project", return_value=True),
+            patch.object(streamlit_app.mdb, "is_first_project", return_value=True),
+            patch.object(streamlit_app.mdb, "get_paid_publish_payment") as get_payment,
+        ):
+            self.assertTrue(streamlit_app._has_paid_portfolio_access(project))
+
+        get_payment.assert_not_called()
 
         business_project = {"project_type": "business", "resume_uploaded": False}
         with patch.object(streamlit_app.mdb, "get_paid_publish_payment") as get_payment:
             self.assertTrue(streamlit_app._has_paid_portfolio_access(business_project))
 
         get_payment.assert_not_called()
+
+    def test_chat_transcripts_restore_as_one_chronological_history(self):
+        state = SessionState({
+            "chat_history": [["assistant", "Welcome"], ["user", "Build my site"]],
+            "conversation": [
+                {"role": "assistant", "content": "Welcome"},
+                {"role": "user", "content": "Build my site"},
+                {"role": "assistant", "content": "What is the name?"},
+            ],
+        })
+        with patch.object(streamlit_app.st, "session_state", state):
+            history, conversation = streamlit_app._synchronized_chat_transcripts()
+
+        self.assertEqual(
+            history,
+            [
+                ["assistant", "Welcome"],
+                ["user", "Build my site"],
+                ["assistant", "What is the name?"],
+            ],
+        )
+        self.assertEqual(
+            conversation,
+            [
+                {"role": "assistant", "content": "Welcome"},
+                {"role": "user", "content": "Build my site"},
+                {"role": "assistant", "content": "What is the name?"},
+            ],
+        )
+
+    def test_publish_text_starts_workflow_without_confirmation(self):
+        project = {
+            "project_id": "guest-project",
+            "user_id": None,
+            "project_name": "Guest",
+            "site_data": {},
+        }
+        state = SessionState({
+            "active_project": project,
+            "auth_user": None,
+            "chat_history": [],
+            "conversation": [],
+            "project_type": "business",
+        })
+        with (
+            patch.object(streamlit_app.st, "session_state", state),
+            patch.object(streamlit_app, "run_publish") as run_publish,
+        ):
+            streamlit_app.handle_user_input("publish")
+
+        run_publish.assert_called_once_with()
+        self.assertFalse(
+            any("Are you sure you want to publish?" in text for _, text in state["chat_history"])
+        )
+
+    def test_publish_skips_payment_for_first_project_and_uses_payment_later(self):
+        website_data = {
+            "business_name": "Acme",
+            "services": ["Design"],
+        }
+
+        for is_first_project in (True, False):
+            project = {
+                "project_id": f"project-{is_first_project}",
+                "user_id": "user-1",
+                "project_name": "Acme",
+                "project_type": "business",
+                "site_data": website_data,
+                "deployment": {},
+            }
+            state = SessionState({
+                "active_project": project,
+                "auth_user": {"user_id": "user-1"},
+                "project_type": "business",
+                "selected_template_id": 1,
+                "chat_history": [("user", "Build my site")],
+                "conversation": [{"role": "user", "content": "Build my site"}],
+            })
+            with (
+                patch.object(streamlit_app.st, "session_state", state),
+                patch.object(streamlit_app.core, "extract_website_json", return_value=website_data),
+                patch.object(streamlit_app.core, "is_website_data_complete", return_value=True),
+                patch.object(streamlit_app, "combine_json", return_value=website_data),
+                patch.object(streamlit_app, "render_page"),
+                patch.object(
+                    streamlit_app, "deploy_site",
+                    return_value=("https://acme.example", "site-1"),
+                ),
+                patch.object(streamlit_app.mdb, "update_project"),
+                patch.object(streamlit_app.mdb, "get_project", return_value=project),
+                patch.object(streamlit_app.mdb, "set_project_deployment"),
+                patch.object(
+                    streamlit_app.mdb, "is_first_project",
+                    return_value=is_first_project,
+                ),
+                patch.object(
+                    streamlit_app, "_get_or_create_portfolio_payment",
+                    return_value=({"status": "pending"}, False),
+                ) as get_payment,
+            ):
+                streamlit_app.run_publish()
+
+            if is_first_project:
+                get_payment.assert_not_called()
+                self.assertIn("[View your site]", state["chat_history"][-1][1])
+            else:
+                get_payment.assert_called_once_with("user-1", project["project_id"])
+                self.assertIn("₹9 publishing payment", state["chat_history"][-1][1])
 
 
 if __name__ == "__main__":

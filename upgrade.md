@@ -53,7 +53,7 @@ Each needs a different layout and content hierarchy, not just a color swap. Keep
 ### Entry and normal chat
 
 - Keep the existing guest-first chat and login controls. Guests and authenticated users must have the same PDF upload, template-card selection, and publishing features. Login remains optional for building/publishing and is needed only for saving projects and accessing saved projects.
-- Do not create a reduced or separate builder for logged-in users. The authenticated project flow must expose the same resume upload controls, business and student template catalogs, explicit template choice, and publish confirmation as guest mode; only project ownership and persistence differ.
+- Do not create a reduced or separate builder for logged-in users. The authenticated project flow must expose the same resume upload controls, business and student template catalogs, explicit template choice, and direct publishing workflow as guest mode; only project ownership and persistence differ.
 - Keep ordinary typed chat working as it does now.
 - Add a clearly labeled **Resume (PDF only)** upload control for a student portfolio.
 - Validate the actual uploaded file, not just the filename or Streamlit widget filter. Do not accept arbitrary files renamed to `.pdf` or image extensions.
@@ -67,7 +67,7 @@ Each needs a different layout and content hierarchy, not just a color swap. Keep
 3. Show a short, editable/confirmable summary of extracted facts. Ask targeted follow-up questions for important missing fields; do not invent facts to fill gaps.
 4. When enough information is available, show all ten numbered student template cards (21–30). Display the template number, name, brief description, and a screenshot preview of that template's homepage.
 5. Let the user select a card with its button and also accept a typed number **only while a template selection is pending**. Validate the choice against the student catalog.
-6. Confirm the selected design, then use the existing publish confirmation before deployment. After confirmation, render with that exact template ID and deploy through the existing Netlify path.
+6. Confirm the selected design, then publish directly through the existing validations. Render with that exact template ID and deploy through the existing Netlify path.
 7. A saved project must retain its `project_type` and chosen `template_id`; edits and redeploys reuse the chosen design unless the user selects a different one.
 
 Extract only portfolio-relevant information, such as name, professional/student title, short bio, skills, education, experience, projects, awards/certifications, location if provided, contact methods, and supplied profile links. Do not publish sensitive resume fields such as date of birth, government IDs, references, or full street address. Do not include the uploaded PDF as a public download unless the user explicitly opts in.
@@ -142,4 +142,4 @@ This product creates business brochure sites and personal portfolios, not online
 - Student and business projects remain distinguishable after saving/reloading; the selected template is reused on edits and redeploys.
 - No generated site contains a cart, payment/checkout/shop action, fabricated project link, or fake social URL. Business templates may retain their sample reviews and metrics as prototype presentation content.
 - A project without a supplied project URL displays its project as non-clickable content; a supplied valid project URL is clickable.
-- Existing guest chat, phone/Google authentication, saved projects, publish confirmation, and same-site redeployment continue to work.
+- Existing guest chat, phone/Google authentication, saved projects, direct publishing, and same-site redeployment continue to work.

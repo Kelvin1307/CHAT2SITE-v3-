@@ -84,7 +84,6 @@ def _init_project_state():
         "status": "",
         "publish_url": "",
         "last_error": "",
-        "publish_confirmation_pending": False,
         "voice_call_mode": False,
         "voice_last_audio": None,
         "voice_last_recording_id": "",
@@ -110,7 +109,7 @@ def _reset_chat():
     """Clear the chat / project state so a fresh chat can start."""
     for key in [
         "conversation", "chat_history", "style_asked", "status", "publish_url",
-        "last_error", "publish_confirmation_pending", "voice_last_audio",
+        "last_error", "voice_last_audio",
         "voice_last_recording_id", "voice_error",
         "project_type", "selected_template_id", "template_selection_pending",
         "portfolio_data", "resume_processed", "resume_pdf_bytes",
@@ -193,8 +192,9 @@ def _persist_active_project() -> None:
     if not project:
         return
 
-    history = [[role, text] for role, text in st.session_state.chat_history]
-    conversation = list(st.session_state.conversation)
+    history, conversation = _synchronized_chat_transcripts()
+    st.session_state.chat_history = [(role, text) for role, text in history]
+    st.session_state.conversation = conversation
     project["chat_history"] = history
     project["conversation"] = conversation
     if _is_saved_project(project):
@@ -207,6 +207,28 @@ def _persist_active_project() -> None:
                 "resume_uploaded": bool(project.get("resume_uploaded")),
             },
         )
+
+
+def _synchronized_chat_transcripts() -> tuple[list[list[str]], list[dict]]:
+    """Keep the rendered transcript and chronological LLM context aligned."""
+    history = [
+        [message[0], message[1]]
+        for message in (_s("chat_history", []) or [])
+        if isinstance(message, (list, tuple)) and len(message) >= 2
+    ]
+    conversation = [
+        {"role": message.get("role", "assistant"), "content": message.get("content", "")}
+        for message in (_s("conversation", []) or [])
+        if isinstance(message, dict)
+    ]
+    if len(conversation) > len(history):
+        history = [[message["role"], message["content"]] for message in conversation]
+    else:
+        conversation = [
+            {"role": role, "content": text}
+            for role, text in history
+        ]
+    return history, conversation
 
 
 def _get_or_create_portfolio_payment(user_id: str, project_id: str) -> tuple[dict, bool]:
@@ -222,7 +244,9 @@ def _get_or_create_portfolio_payment(user_id: str, project_id: str) -> tuple[dic
 
 
 def _has_paid_portfolio_access(project: dict) -> bool:
-    if not project.get("resume_uploaded") or not _is_saved_project(project):
+    if not _is_saved_project(project):
+        return True
+    if mdb.is_first_project(project["user_id"], project["project_id"]):
         return True
     return bool(
         mdb.get_paid_publish_payment(project["user_id"], project["project_id"])
@@ -293,21 +317,17 @@ def _start_chat_for_project(project: dict, restore_history: bool = True):
 
     saved_history = (project.get("chat_history") or []) if restore_history else []
     saved_conversation = (project.get("conversation") or []) if restore_history else []
+    needs_persist = not restore_history or not (saved_history or saved_conversation)
     if saved_history or saved_conversation:
-        st.session_state.chat_history = [
-            (message[0], message[1]) for message in saved_history
-        ]
+        st.session_state.chat_history = saved_history
         st.session_state.conversation = saved_conversation
-        if not st.session_state.chat_history:
-            st.session_state.chat_history = [
-                (message.get("role", "assistant"), message.get("content", ""))
-                for message in saved_conversation
-            ]
-        if not st.session_state.conversation:
-            st.session_state.conversation = [
-                {"role": role, "content": text}
-                for role, text in st.session_state.chat_history
-            ]
+        history, conversation = _synchronized_chat_transcripts()
+        st.session_state.chat_history = [tuple(message) for message in history]
+        st.session_state.conversation = conversation
+        needs_persist = (
+            history != saved_history
+            or conversation != saved_conversation
+        )
     else:
         greeting = portfolio.PORTFOLIO_START if ptype == "student_portfolio" else core.SYSTEM_START
         st.session_state.conversation.append({"role": "assistant", "content": greeting})
@@ -323,7 +343,7 @@ def _start_chat_for_project(project: dict, restore_history: bool = True):
             st.session_state.chat_history.append(("assistant", existing_info))
             st.session_state.conversation.append({"role": "assistant", "content": existing_info})
 
-    if not restore_history:
+    if needs_persist:
         _persist_active_project()
 
 
@@ -343,11 +363,12 @@ def _format_site_data(sd: dict) -> str:
 def format_message(role: str, content: str, key: str | None = None) -> None:
     if role == "assistant":
         portfolio_link = re.search(
-            r"\[View your portfolio\]\((https?://[^)\s]+)\)",
+            r"\[View your (portfolio|site)\]\((https?://[^)\s]+)\)",
             content,
         )
         if portfolio_link:
-            url = portfolio_link.group(1)
+            label = portfolio_link.group(1)
+            url = portfolio_link.group(2)
             message = (
                 content[:portfolio_link.start()].rstrip()
                 + content[portfolio_link.end():]
@@ -356,7 +377,7 @@ def format_message(role: str, content: str, key: str | None = None) -> None:
             link_column, copy_column = st.columns([1, 2])
             with link_column:
                 st.link_button(
-                    "View your portfolio",
+                    f"View your {label}",
                     url,
                     key=f"{key}_portfolio_link" if key else None,
                 )
@@ -672,40 +693,41 @@ def run_publish() -> None:
 
         if live_url.startswith("Local preview"):
             message = f"Your site was generated locally.\n{live_url}"
-        elif (
-            deployment_verified
-            and ptype == "student_portfolio"
-            and proj
-            and proj.get("resume_uploaded")
-        ):
+        elif deployment_verified and _is_saved_project(proj):
             user = _s("auth_user") or {}
             payment = None
             paid_payment = None
-            if _is_saved_project(proj):
+            is_free_project = mdb.is_first_project(
+                user["user_id"], proj["project_id"]
+            )
+            if not is_free_project:
                 payment, payment_complete = _get_or_create_portfolio_payment(
                     user["user_id"], proj["project_id"]
                 )
                 if payment_complete:
                     paid_payment = payment
 
-            if paid_payment or not _is_saved_project(proj):
-                message = f"Your portfolio has been {action_word} and verified!\n[View your portfolio]({live_url})"
+            if is_free_project or paid_payment:
+                message = (
+                    f"Your site has been {action_word} and verified!\n"
+                    f"[View your site]({live_url})"
+                )
             elif payment and payment.get("status") == "pending":
                 message = (
-                    "Your portfolio is created and verified on Netlify. "
-                    "Complete the one-time ₹9 resume-upload portfolio feature purchase "
+                    "Your site is created and verified on Netlify. "
+                    "Complete the one-time ₹9 publishing payment to reveal its live link "
                     "using the **Complete payment** button below."
                 )
                 expires_at = payment.get("expires_at")
                 if expires_at and expires_at <= datetime.datetime.utcnow():
                     message = (
-                        "Your portfolio is created and verified, but its existing "
+                        "Your site is created and verified, but its existing "
                         "payment link has expired. No replacement link will be created; "
                         "please contact support for help."
                     )
             else:
                 message = (
-                    "Your portfolio is created and verified, but no new payment link "
+                    "Your site is created and verified, but no new payment link "
                     "was created for this project. Please contact support for help."
                 )
         elif deployment_verified:
@@ -739,42 +761,6 @@ def handle_user_input(user_text: str) -> None:
             _select_template(tid)
             return
 
-    if st.session_state.get("publish_confirmation_pending"):
-        positive = {"yes", "yeah", "yep", "confirm", "confirmed", "go ahead", "do it", "publish it"}
-        negative = {"no", "nope", "cancel", "stop", "not now"}
-        normalized = user_text.lower().strip(".!?")
-        st.session_state.chat_history.append(("user", user_text))
-        st.session_state.conversation.append({"role": "user", "content": user_text})
-        if normalized in positive:
-            st.session_state.publish_confirmation_pending = False
-            st.session_state.voice_call_mode = False
-            proj = _s("active_project") or {}
-            if _is_authenticated() and not _is_saved_project(proj):
-                st.session_state.chat_history.append((
-                    "assistant",
-                    "Save this project to your account before publishing. Open the dashboard "
-                    "and choose **Save guest project**, then publish it from there.",
-                ))
-                _persist_active_project()
-            else:
-                st.session_state.chat_history.append(
-                    ("assistant", "Working on your site now...")
-                )
-                run_publish()
-            return
-        if normalized in negative:
-            st.session_state.publish_confirmation_pending = False
-            response = "Okay, I won't publish yet. We can keep working."
-            st.session_state.chat_history.append(("assistant", response))
-            st.session_state.conversation.append({"role": "assistant", "content": response})
-            _persist_active_project()
-            return
-        response = "Please answer yes to publish or no to keep editing."
-        st.session_state.chat_history.append(("assistant", response))
-        st.session_state.conversation.append({"role": "assistant", "content": response})
-        _persist_active_project()
-        return
-
     st.session_state.chat_history.append(("user", user_text))
     st.session_state.conversation.append({"role": "user", "content": user_text})
 
@@ -805,10 +791,18 @@ def handle_user_input(user_text: str) -> None:
                 _persist_active_project()
                 return
 
-        response = "Are you sure you want to publish?"
-        st.session_state.publish_confirmation_pending = True
-        st.session_state.chat_history.append(("assistant", response))
-        st.session_state.conversation.append({"role": "assistant", "content": response})
+        proj = _s("active_project") or {}
+        if _is_authenticated() and not _is_saved_project(proj):
+            response = (
+                "Save this project to your account before publishing. Open the dashboard "
+                "and choose **Save guest project**, then publish it from there."
+            )
+            st.session_state.chat_history.append(("assistant", response))
+            st.session_state.conversation.append({"role": "assistant", "content": response})
+            _persist_active_project()
+            return
+        st.session_state.voice_call_mode = False
+        run_publish()
         _persist_active_project()
         return
 
@@ -1206,6 +1200,10 @@ def screen_dashboard():
 
     st.divider()
     st.markdown("### Create a new project")
+    st.caption(
+        "Your first saved project is free to publish. Publishing links for later "
+        "projects require a one-time ₹9 payment after deployment."
+    )
 
     new_name = st.text_input("Project name", key="new_project_name", placeholder="e.g. My Bakery Website")
 
@@ -1314,17 +1312,17 @@ def _render_chat_sidebar(proj: dict) -> None:
     if not _is_authenticated():
         sidebar.info("Guest mode: log in to save this project.")
 
-    has_paid_resume_feature = _has_paid_portfolio_access(proj)
+    has_paid_site_access = _has_paid_portfolio_access(proj)
     live_url = proj.get("deployment", {}).get("live_url", "")
-    if live_url and not live_url.startswith("Local") and has_paid_resume_feature:
+    if live_url and not live_url.startswith("Local") and has_paid_site_access:
         sidebar.markdown(f"[View live site]({live_url})")
 
     if _s("publish_url"):
-        if has_paid_resume_feature:
+        if has_paid_site_access:
             sidebar.success("Site deployed!")
             sidebar.write(_s("publish_url"))
         else:
-            sidebar.info("Portfolio is verified. Complete payment in chat to reveal its link.")
+            sidebar.info("Site is verified. Complete payment in chat to reveal its live link.")
 
     if _s("last_error"):
         sidebar.error(_s("last_error"))
@@ -1360,7 +1358,12 @@ def _render_chat_sidebar(proj: dict) -> None:
 
 
 def _get_pending_portfolio_payment(project: dict) -> dict | None:
-    if not project.get("resume_uploaded") or not _is_saved_project(project):
+    if not _is_saved_project(project):
+        return None
+    if (
+        mdb.is_first_project(project["user_id"], project["project_id"])
+        and not mdb.get_paid_publish_payment(project["user_id"], project["project_id"])
+    ):
         return None
 
     payment = mdb.get_project_publish_payment(
@@ -1396,19 +1399,25 @@ def _completed_portfolio_payment_message(project: dict) -> str:
     live_url = _portfolio_live_url(project)
     if live_url:
         return (
-            "This portfolio payment is complete. Here is your portfolio: "
-            f"[View your portfolio]({live_url})"
+            "This publishing payment is complete. Here is your site: "
+            f"[View your site]({live_url})"
         )
-    return "This portfolio payment is complete, but its verified live link is unavailable."
+    return "This publishing payment is complete, but its verified live link is unavailable."
+
+
+def _first_project_free_message(project: dict) -> str:
+    live_url = _portfolio_live_url(project)
+    if live_url:
+        return (
+            "Your first project is free to publish. Here is your site: "
+            f"[View your site]({live_url})"
+        )
+    return "Your first project is free to publish; no payment is required."
 
 
 def _append_paid_portfolio_link(project: dict, payment: dict, user_id: str) -> None:
-    if (
-        not _is_saved_project(project)
-        or project.get("project_type") != "student_portfolio"
-        or not project.get("resume_uploaded")
-    ):
-        raise ValueError("This payment does not belong to a resume-upload portfolio.")
+    if not _is_saved_project(project):
+        raise ValueError("This payment does not belong to a saved project.")
 
     deployment = project.get("deployment") or {}
     live_url = _portfolio_live_url(project)
@@ -1417,15 +1426,20 @@ def _append_paid_portfolio_link(project: dict, payment: dict, user_id: str) -> N
         or not deployment.get("netlify_site_id")
         or not live_url
     ):
-        raise ValueError("The verified portfolio deployment is unavailable.")
+        raise ValueError("The verified project deployment is unavailable.")
 
     mdb.complete_publish_payment(payment["reference_id"], user_id)
     message = (
-        f"Thanks for your purchase! Here is your portfolio: "
-        f"[View your portfolio]({live_url})"
+        f"Thanks for your purchase! Here is your site: "
+        f"[View your site]({live_url})"
     )
-    st.session_state.chat_history.append(("assistant", message))
-    st.session_state.conversation.append({"role": "assistant", "content": message})
+    existing_messages = _s("chat_history", [])
+    if ("assistant", message) not in [
+        tuple(item[:2]) for item in existing_messages
+        if isinstance(item, (list, tuple)) and len(item) >= 2
+    ]:
+        st.session_state.chat_history.append(("assistant", message))
+        st.session_state.conversation.append({"role": "assistant", "content": message})
     _set("portfolio_payment_url", "")
     _set("portfolio_payment_terms_agreed", False)
     _set("show_portfolio_payment_dialog", False)
@@ -1441,7 +1455,7 @@ def _show_portfolio_payment_dialog() -> None:
         return
 
     st.markdown(
-        "Your portfolio has already been created and verified. Review the policies "
+        "Your site has already been created and verified. Review the policies "
         "before continuing to Razorpay."
     )
     st.page_link(
@@ -1498,31 +1512,6 @@ def screen_chat():
     if _s("status"):
         st.info(_s("status"))
 
-    # Resume uploads are available only to signed-in users.
-    if _is_authenticated() and not _s("resume_processed"):
-        with st.expander("Upload files", expanded=not _s("resume_processed")):
-            st.markdown("**Resume (PDF)** - for student portfolio")
-            resume_file = st.file_uploader(
-                "Upload PDF resume",
-                type=["pdf"],
-                key="resume_uploader",
-                label_visibility="collapsed",
-                help="Upload your PDF resume to auto-fill your portfolio details.",
-            )
-            if resume_file:
-                if _s("resume_processed"):
-                    st.success("Resume already processed.")
-                elif st.button("Process Resume", key="btn_process_resume"):
-                    _handle_resume_upload(resume_file)
-                    st.rerun()
-    elif _s("resume_processed"):
-        st.info("A resume has already been uploaded for this project.")
-
-    # Template cards (shown when pending)
-    if _s("template_selection_pending"):
-        st.divider()
-        _render_template_cards(_s("project_type", "business"))
-
     st.divider()
     pending_payment = _get_pending_portfolio_payment(proj)
     with st.container(height=420, border=True):
@@ -1532,6 +1521,7 @@ def screen_chat():
                 role == "assistant"
                 and (
                     "one-time ₹9 resume-upload portfolio feature purchase" in text
+                    or "one-time ₹9 publishing payment" in text
                     or "[Complete payment](" in text
                 )
             )
@@ -1539,7 +1529,18 @@ def screen_chat():
                 r"\[Complete payment\]\([^)]+\)", "Complete payment", text
             )
             if has_payment_prompt and not pending_payment:
-                if _has_paid_portfolio_access(proj):
+                is_free_project = (
+                    _is_saved_project(proj)
+                    and mdb.is_first_project(proj["user_id"], proj["project_id"])
+                )
+                if (
+                    is_free_project
+                    and not mdb.get_paid_publish_payment(
+                        proj["user_id"], proj["project_id"]
+                    )
+                ):
+                    display_text = _first_project_free_message(proj)
+                elif _has_paid_portfolio_access(proj):
                     display_text = _completed_portfolio_payment_message(proj)
                 else:
                     display_text = (
@@ -1557,7 +1558,7 @@ def screen_chat():
                     _set("show_portfolio_payment_dialog", True)
                     st.rerun()
                 if st.button(
-                    "I've paid — verify and show my portfolio",
+                    "I've paid — verify and show my site",
                     key=f"verify_portfolio_payment_{proj['project_id']}_{index}",
                 ):
                     user_id = _s("auth_user")["user_id"]
@@ -1582,6 +1583,32 @@ def screen_chat():
         submit = st.form_submit_button("Send")
         if submit and user_input:
             handle_user_input(user_input)
+            st.rerun()
+
+    # Resume uploads are available only to signed-in users.
+    if _is_authenticated() and not _s("resume_processed"):
+        with st.expander("Upload files", expanded=not _s("resume_processed")):
+            st.markdown("**Resume (PDF)** - for student portfolio")
+            resume_file = st.file_uploader(
+                "Upload PDF resume",
+                type=["pdf"],
+                key="resume_uploader",
+                label_visibility="collapsed",
+                help="Upload your PDF resume to auto-fill your portfolio details.",
+            )
+            if resume_file:
+                if _s("resume_processed"):
+                    st.success("Resume already processed.")
+                elif st.button("Process Resume", key="btn_process_resume"):
+                    _handle_resume_upload(resume_file)
+                    st.rerun()
+    elif _s("resume_processed"):
+        st.info("A resume has already been uploaded for this project.")
+
+    # Template cards (shown when pending)
+    if _s("template_selection_pending"):
+        st.divider()
+        _render_template_cards(_s("project_type", "business"))
 
     if _s("show_portfolio_payment_dialog"):
         _show_portfolio_payment_dialog()
@@ -1619,14 +1646,8 @@ def _handle_razorpay_callback() -> None:
     if not project:
         st.error("Payment was verified, but its project could not be found.")
         return
-    if (
-        project.get("project_type") != "student_portfolio"
-        or not project.get("resume_uploaded")
-    ):
-        st.error(
-            "Business websites and portfolios without a resume upload do not require "
-            "payment. Contact support if you were charged."
-        )
+    if not (project.get("deployment") or {}).get("is_published"):
+        st.error("Payment was verified, but this project has no verified deployment.")
         return
     _start_chat_for_project(project)
     try:

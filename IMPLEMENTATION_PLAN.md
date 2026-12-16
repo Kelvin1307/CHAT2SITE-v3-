@@ -39,16 +39,12 @@ Implement a voice conversation mode, not a record-and-confirm form.
 8. Show clear visual orb states such as idle, listening, processing, and speaking. Keep the central orb dimension stable.
 9. Add graceful text-only fallback when microphone permission, transcription, or speech synthesis fails.
 
-### Voice publishing confirmation
+### Direct publishing
 
-Add a publish-confirmation state shared by voice and typed input where practical.
-
-1. When the user says “publish”, “generate”, “launch”, or an equivalent command, do not call `run_publish()` immediately.
-2. Have the orb ask aloud, “Are you sure you want to publish?”
-3. Keep listening for a spoken “yes”, “confirm”, or equivalent.
-4. On confirmation, exit voice-call mode, hide the large orb, call `run_publish()` exactly once, and show the existing normal published link/result.
-5. On “no”, cancel the pending publish and remain in voice-call mode.
-6. Prevent duplicate publishing caused by Streamlit reruns.
+When the user explicitly says or types “publish”, “generate”, “launch”, or an
+equivalent command, run the existing publishing workflow directly after its
+normal project, readiness, and payment validations. The Publish Now button uses
+the same path. Do not insert a second chatbot confirmation step.
 
 ### Dependencies and voice module
 

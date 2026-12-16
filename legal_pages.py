@@ -78,13 +78,13 @@ hosting or AI services.
 
 ### Price and payment
 
-Business websites can be published and updated without a publishing charge. A
-one-time **₹9 fee** applies only to a portfolio project that used resume upload.
+The first saved project on an account can be published and its live link revealed
+without charge. Each subsequent project has a one-time **₹9 publishing fee**.
 The app creates and verifies the named Netlify site before it sends that project's
 payment link. The amount shown by Razorpay at checkout is the amount you authorize.
 Payment is processed by Razorpay; Chat2Site does not receive or store your full
-card or bank credentials. After payment verification, the live portfolio link
-appears in the project chat. Later edits to that project do not incur another fee.
+card or bank credentials. After payment verification, the live site link appears
+in the project chat. Later edits to that project do not incur another fee.
 
 ### Your content and responsibilities
 
@@ -181,10 +181,10 @@ using the details below.
         "body": """
 ### Cancellation
 
-Business website publishing and editing are free. The one-time resume-upload
-portfolio fee is due only if you choose to pay through Razorpay after the named
-Netlify portfolio has been created and verified. You can cancel before completing
-payment by closing the Razorpay checkout; no fee is then due.
+Publishing the first saved project on an account is free. The one-time ₹9
+publishing fee for each later project is due only if you choose to pay through
+Razorpay after the named Netlify site has been created and verified. You can
+cancel before completing payment by closing the Razorpay checkout; no fee is then due.
 
 ### No-refund policy
 
@@ -212,9 +212,10 @@ one-time codes.
 
 Chat2Site provides AI-assisted website and portfolio creation, website previews,
 and website publishing or updates. It is a digital service; no physical goods are
-sold or shipped through this app. Business websites are free to publish and
-update. The one-time ₹9 charge applies only to portfolio projects using resume
-upload, and is displayed in Razorpay checkout.
+sold or shipped through this app. The first saved project on an account is free
+to publish and update. Each subsequent project has a
+one-time ₹9 publishing charge, displayed in Razorpay checkout after the site is
+created and verified. Later updates to that project do not incur another fee.
 
 ### Customer support and operator
 """,
