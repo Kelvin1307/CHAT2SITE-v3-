@@ -14,6 +14,8 @@ import os
 import re
 import uuid
 import datetime
+import time
+from urllib.parse import urlsplit, urlunsplit
 from dotenv import load_dotenv
 import streamlit as st
 
@@ -34,6 +36,13 @@ import auth
 import voice
 import payments
 from template_chooser import choose_template
+
+st.set_page_config(
+    page_title="Chat2Site – AI Conversational Website & Portfolio Generator",
+    page_icon="🌐",
+    layout="wide",
+    initial_sidebar_state="auto",
+)
 
 load_dotenv()
 
@@ -59,7 +68,7 @@ def _set(key, value):
 def _init_auth_state():
     """Initialise authentication-related session keys."""
     for key, default in {
-        "auth_phase": "chat",
+        "auth_phase": "landing",
         "auth_phone": "",
         "auth_session_token": "",
         "auth_user": None,
@@ -68,7 +77,7 @@ def _init_auth_state():
         "auth_otp_delivery": "",
         "auth_error": "",
         "pending_guest_project": None,
-        "login_prompt_seen": False,
+        "login_return_phase": "landing",
     }.items():
         if key not in st.session_state:
             st.session_state[key] = default
@@ -290,8 +299,14 @@ def _render_auth_controls() -> None:
     with right:
         login_clicked = st.button("Log in", key="btn_login_top", width="stretch")
 
-    if login_clicked or not _s("login_prompt_seen") or _s("auth_phase") == "otp":
-        _set("login_prompt_seen", True)
+    if login_clicked:
+        current_phase = _s("auth_phase", "chat")
+        return_phase = (
+            _s("login_return_phase", "chat")
+            if current_phase in {"login", "otp"}
+            else current_phase
+        )
+        _set("login_return_phase", return_phase)
         _show_login_dialog()
 
 
@@ -665,6 +680,7 @@ def run_publish() -> None:
         else:
             live_url, netlify_site_id = deploy_site(output_dir, business_name=site_name)
             action_word = "published"
+        live_url = _https_netlify_url(live_url) or live_url
         deployment_verified = bool(
             netlify_site_id and not live_url.startswith("Local preview")
         )
@@ -998,6 +1014,63 @@ def _handle_resume_upload(uploaded_file) -> None:
 # UI Screens
 # ---------------------------------------------------------------------------
 
+def screen_landing() -> None:
+    """Render the public landing page before offering sign-in."""
+    st.title("Chat2Site")
+    st.header("Build a website or portfolio by simply chatting")
+    st.markdown(
+        """
+Chat2Site turns a conversation into a custom website. Describe your business,
+services, audience, and preferred style in everyday language; the AI helps
+organize those details into clear website content and guides you through choosing
+a design. Students and professionals can also create a portfolio, with optional
+resume upload to help prepare their profile. You can review your information,
+select a template, and publish a live site without needing to write code.
+
+The service is designed for small businesses, independent professionals,
+creators, students, and anyone who needs a straightforward way to establish an
+online presence. Your project remains editable: return to the conversation to
+refine your copy, update details, choose another template, or redeploy changes.
+Sign in to save projects to your account and open them later. You can also try
+the builder as a guest before deciding whether to create an account.
+
+Business owners can explain their services and audience, then review generated
+copy before publishing. Portfolio creators can organize their background, skills,
+education, and projects into a focused personal site. Template choices help match
+the presentation to each goal, while chat keeps updates approachable: ask for a
+change, check the result, and publish again. Chat2Site is built for people who
+want a professional starting point without designing pages or writing code.
+"""
+    )
+    st.subheader("What you can create")
+    st.markdown(
+        "- Business websites shaped around your services and contact details.\n"
+        "- Student and personal portfolios with selectable, responsive templates.\n"
+        "- A published site that you can revisit and update from your project chat."
+    )
+    st.subheader("How it works")
+    st.markdown(
+        "1. Tell Chat2Site what you want to build.\n"
+        "2. Review the details and choose a template.\n"
+        "3. Publish your site, then return to edit it whenever you need."
+    )
+
+    get_started, sign_in, guest = st.columns(3)
+    with get_started:
+        if st.button("Get Started", key="btn_landing_get_started", type="primary"):
+            _set("login_return_phase", "landing")
+            _show_login_dialog()
+    with sign_in:
+        if st.button("Sign In", key="btn_landing_sign_in"):
+            _set("login_return_phase", "landing")
+            _show_login_dialog()
+    with guest:
+        if st.button("Continue as guest", key="btn_landing_guest"):
+            _set("auth_phase", "chat")
+            _ensure_guest_project()
+            st.rerun()
+
+
 def screen_login():
     """Google and phone-number login options."""
     st.markdown("## Sign in to save your projects")
@@ -1036,7 +1109,9 @@ def screen_login():
             _set("auth_otp_delivery", result.get("delivery", ""))
             _set("auth_error", "")
             _set("auth_phase", "otp")
-            st.rerun()
+            st.session_state["otp_code_input"] = ""
+            screen_otp()
+            return
         else:
             st.error(result.get("reason", "Failed to send OTP. Please try again."))
 
@@ -1070,7 +1145,8 @@ def screen_otp():
         back_clicked = st.button("Back", key="btn_otp_back", width="stretch")
 
     if back_clicked:
-        _set("auth_phase", "chat")
+        return_phase = _s("login_return_phase", "landing")
+        _set("auth_phase", return_phase if return_phase in {"chat", "landing"} else "landing")
         st.rerun()
 
     if verify_clicked:
@@ -1112,7 +1188,7 @@ def screen_dashboard():
     """Project dashboard screen."""
     user = _s("auth_user")
     if not user:
-        _set("auth_phase", "chat")
+        _set("auth_phase", "landing")
         st.rerun()
         return
 
@@ -1226,6 +1302,9 @@ def screen_dashboard():
                 project_name=name,
                 project_type="student_portfolio",
             )
+            if mdb.is_first_project(user["user_id"], new_proj["project_id"]):
+                st.session_state["first_free_portfolio_notice_until"] = time.time() + 15
+                st.session_state["first_free_portfolio_notice_pending"] = True
             _start_chat_for_project(new_proj)
             st.rerun()
 
@@ -1243,6 +1322,66 @@ def _latest_assistant_message() -> str:
     for role, text in reversed(st.session_state.chat_history):
         if role == "assistant":
             return text
+    return ""
+
+
+def _render_first_free_portfolio_notice() -> None:
+    expires_at = _s("first_free_portfolio_notice_until")
+    if not expires_at:
+        return
+
+    remaining = expires_at - time.time()
+    if remaining <= 0:
+        st.session_state.pop("first_free_portfolio_notice_until", None)
+        st.session_state.pop("first_free_portfolio_notice_pending", None)
+        return
+
+    if _s("first_free_portfolio_notice_pending"):
+        st.balloons()
+        st.session_state["first_free_portfolio_notice_pending"] = False
+
+    st.markdown(
+        f"""
+        <style>
+        @keyframes free-project-notice-fade {{
+            0%, 82% {{ opacity: 1; transform: translateY(0); }}
+            100% {{ opacity: 0; transform: translateY(-8px); }}
+        }}
+        .st-key-first_free_portfolio_notice {{
+            animation: free-project-notice-fade {remaining:.2f}s ease-out forwards;
+            background: linear-gradient(100deg, #fff7cc, #ffe2ee, #e1f4ff);
+            border: 1px solid #f3c969;
+            border-radius: 0.6rem;
+            padding: 0.25rem 0.75rem;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.container(key="first_free_portfolio_notice"):
+        message_column, close_column = st.columns([12, 1], vertical_alignment="center")
+        with message_column:
+            st.markdown("🎉 **Congratulations on your readiness for your first free project!**")
+        with close_column:
+            if st.button("×", key="dismiss_first_free_portfolio_notice", help="Dismiss"):
+                st.session_state.pop("first_free_portfolio_notice_until", None)
+                st.session_state.pop("first_free_portfolio_notice_pending", None)
+                st.rerun()
+
+
+def _https_netlify_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return ""
+    if parsed.scheme == "https" and parsed.netloc:
+        return url
+    if (
+        parsed.scheme == "http"
+        and parsed.hostname
+        and parsed.hostname.lower().endswith(".netlify.app")
+    ):
+        return urlunsplit(parsed._replace(scheme="https"))
     return ""
 
 
@@ -1380,19 +1519,19 @@ def _get_pending_portfolio_payment(project: dict) -> dict | None:
 
 def _portfolio_live_url(project: dict) -> str:
     deployment = project.get("deployment") or {}
-    live_url = deployment.get("live_url", "")
+    live_url = _https_netlify_url(str(deployment.get("live_url") or ""))
     active_project = _s("active_project") or {}
-    session_url = _s("publish_url", "")
+    session_url = _https_netlify_url(str(_s("publish_url", "") or ""))
     if (
-        not live_url.startswith("https://")
+        not live_url
         and deployment.get("is_published")
         and deployment.get("netlify_site_id")
         and project.get("project_id")
         and active_project.get("project_id") == project.get("project_id")
-        and session_url.startswith("https://")
+        and session_url
     ):
         live_url = session_url
-    return live_url if live_url.startswith("https://") else ""
+    return live_url
 
 
 def _completed_portfolio_payment_message(project: dict) -> str:
@@ -1423,7 +1562,6 @@ def _append_paid_portfolio_link(project: dict, payment: dict, user_id: str) -> N
     live_url = _portfolio_live_url(project)
     if (
         not deployment.get("is_published")
-        or not deployment.get("netlify_site_id")
         or not live_url
     ):
         raise ValueError("The verified project deployment is unavailable.")
@@ -1499,6 +1637,7 @@ def screen_chat():
 
     _render_auth_controls()
     _render_chat_sidebar(proj)
+    _render_first_free_portfolio_notice()
 
     if _s("voice_call_mode"):
         _render_voice_call()
@@ -1661,20 +1800,11 @@ def _handle_razorpay_callback() -> None:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    st.set_page_config(
-        page_title="Chat2Site",
-        page_icon="🌐",
-        layout="wide",
-        initial_sidebar_state="auto",
-    )
-
     _init_auth_state()
     _sync_google_auth()
 
-    _init_project_state()
-    _ensure_guest_project()
     _handle_razorpay_callback()
-    phase = _s("auth_phase", "chat")
+    phase = _s("auth_phase", "landing")
 
     if phase == "dashboard":
         screen_dashboard()
@@ -1682,11 +1812,18 @@ def main() -> None:
     elif phase == "chat":
         screen_chat()
 
+    elif phase == "landing":
+        screen_landing()
+
     elif phase in {"login", "otp"}:
-        screen_chat()
+        return_phase = _s("login_return_phase", "landing")
+        if return_phase == "chat":
+            screen_chat()
+        else:
+            screen_landing()
 
     else:
-        _set("auth_phase", "chat")
+        _set("auth_phase", "landing")
         st.rerun()
 
 

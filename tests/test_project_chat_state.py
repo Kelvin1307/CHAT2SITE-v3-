@@ -1,4 +1,5 @@
 import unittest
+import time
 from unittest.mock import MagicMock, patch
 
 import streamlit_app
@@ -47,6 +48,40 @@ class ProjectChatStateTests(unittest.TestCase):
         self.assertIn(
             "[View your site](https://portfolio.netlify.app)",
             message,
+        )
+
+    def test_paid_callback_reveals_saved_http_netlify_deployment(self):
+        project = {
+            "project_id": "project-1",
+            "user_id": "user-1",
+            "deployment": {
+                "is_published": True,
+                "live_url": "http://portfolio.netlify.app",
+            },
+        }
+        state = SessionState({
+            "active_project": project,
+            "auth_user": {"user_id": "user-1"},
+            "chat_history": [],
+            "conversation": [],
+        })
+
+        with (
+            patch.object(streamlit_app.st, "session_state", state),
+            patch.object(streamlit_app.st, "success"),
+            patch.object(streamlit_app.mdb, "complete_publish_payment") as complete_payment,
+            patch.object(streamlit_app.mdb, "update_project"),
+        ):
+            streamlit_app._append_paid_portfolio_link(
+                project,
+                {"reference_id": "payment-1"},
+                "user-1",
+            )
+
+        complete_payment.assert_called_once_with("payment-1", "user-1")
+        self.assertIn(
+            "[View your site](https://portfolio.netlify.app)",
+            state["chat_history"][-1][1],
         )
 
     def test_portfolio_message_renders_link_and_copyable_url(self):
@@ -350,6 +385,77 @@ class ProjectChatStateTests(unittest.TestCase):
             else:
                 get_payment.assert_called_once_with("user-1", project["project_id"])
                 self.assertIn("₹9 publishing payment", state["chat_history"][-1][1])
+
+    def test_landing_page_is_readable_without_opening_login_dialog(self):
+        with (
+            patch.object(streamlit_app.st, "title") as title,
+            patch.object(streamlit_app.st, "header") as header,
+            patch.object(streamlit_app.st, "subheader") as subheader,
+            patch.object(streamlit_app.st, "markdown") as markdown,
+            patch.object(streamlit_app.st, "columns", return_value=(
+                MagicMock(), MagicMock(), MagicMock()
+            )),
+            patch.object(streamlit_app.st, "button", return_value=False),
+            patch.object(streamlit_app, "_show_login_dialog") as show_login,
+        ):
+            streamlit_app.screen_landing()
+
+        title.assert_called_once_with("Chat2Site")
+        header.assert_called_once()
+        rendered_copy = "\n".join(call.args[0] for call in markdown.call_args_list)
+        self.assertIn("Chat2Site turns a conversation into a custom website.", rendered_copy)
+        subheader.assert_any_call("How it works")
+        show_login.assert_not_called()
+
+    def test_landing_get_started_opens_modal_without_starting_oauth(self):
+        state = SessionState({"auth_phase": "landing"})
+
+        def clicked(label, **kwargs):
+            return kwargs.get("key") == "btn_landing_get_started"
+
+        with (
+            patch.object(streamlit_app.st, "session_state", state),
+            patch.object(streamlit_app.st, "title"),
+            patch.object(streamlit_app.st, "header"),
+            patch.object(streamlit_app.st, "subheader"),
+            patch.object(streamlit_app.st, "markdown"),
+            patch.object(streamlit_app.st, "columns", return_value=(
+                MagicMock(), MagicMock(), MagicMock()
+            )),
+            patch.object(streamlit_app.st, "button", side_effect=clicked),
+            patch.object(streamlit_app, "_show_login_dialog") as show_login,
+            patch.object(streamlit_app.st, "login") as start_oauth,
+        ):
+            streamlit_app.screen_landing()
+
+        self.assertEqual(state["login_return_phase"], "landing")
+        show_login.assert_called_once_with()
+        start_oauth.assert_not_called()
+
+    def test_first_free_portfolio_notice_confetti_and_dismissible_timer(self):
+        state = SessionState({
+            "first_free_portfolio_notice_until": time.time() + 15,
+            "first_free_portfolio_notice_pending": True,
+        })
+        with (
+            patch.object(streamlit_app.st, "session_state", state),
+            patch.object(streamlit_app.st, "balloons") as balloons,
+            patch.object(streamlit_app.st, "markdown") as markdown,
+            patch.object(streamlit_app.st, "container") as container,
+            patch.object(streamlit_app.st, "columns", return_value=(
+                MagicMock(), MagicMock()
+            )),
+            patch.object(streamlit_app.st, "button", return_value=False),
+        ):
+            container.return_value.__enter__.return_value = MagicMock()
+            streamlit_app._render_first_free_portfolio_notice()
+
+        balloons.assert_called_once_with()
+        self.assertFalse(state["first_free_portfolio_notice_pending"])
+        self.assertIn(
+            "free-project-notice-fade",
+            "\n".join(call.args[0] for call in markdown.call_args_list),
+        )
 
 
 if __name__ == "__main__":
