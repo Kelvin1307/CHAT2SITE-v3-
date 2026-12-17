@@ -539,6 +539,27 @@ def _parse_resume_text(text: str) -> dict:
     for section_name, field_name in (("awards", "awards"), ("certifications", "certifications")):
         values = [_clean_resume_line(_resume_bullet_text(line)[1]) for line in sections.get(section_name, [])]
         values = [value for value in values if value]
+        if section_name == "awards":
+            entries = []
+            for raw_line in sections.get(section_name, []):
+                bullet_parts = re.split(r"\s*\(cid:127\)\s*", raw_line)
+                for part_index, part in enumerate(bullet_parts):
+                    is_bullet, content = _resume_bullet_text(part)
+                    value = _clean_resume_line(content)
+                    if not value:
+                        continue
+                    starts_award = re.match(
+                        r"^(?:won|secured|received|awarded|earned|placed|recognized|recognised|"
+                        r"selected|named|first|second|third|high commendation)\b",
+                        value,
+                        re.IGNORECASE,
+                    )
+                    is_bullet = is_bullet or part_index > 0
+                    if entries and not is_bullet and not starts_award:
+                        entries[-1] = _clean_resume_paragraph([entries[-1], value])
+                    else:
+                        entries.append(value)
+            values = entries
         if values:
             extracted[field_name] = values
 
@@ -711,6 +732,11 @@ def validate_and_extract_pdf(uploaded_file) -> tuple:
     except ImportError:
         return "", "PDF parsing library (pypdf) is not installed. Please run: pip install pypdf"
 
+    try:
+        import pdfplumber
+    except ImportError:
+        return "", "PDF text extraction library (pdfplumber) is not installed. Please install the project requirements."
+
     data = uploaded_file.getvalue()
 
     if len(data) > PDF_MAX_BYTES:
@@ -728,14 +754,28 @@ def validate_and_extract_pdf(uploaded_file) -> tuple:
     if reader.is_encrypted:
         return "", "The PDF is password-protected. Please upload an unencrypted PDF."
 
-    pages_text = []
+    pages_text = ["" for _ in reader.pages]
     pdf_links = []
     extraction_errors = 0
-    for page in reader.pages:
-        try:
-            pages_text.append(page.extract_text() or "")
-        except Exception:
-            extraction_errors += 1
+    layout_extraction_failed = False
+
+    try:
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            for index, page in enumerate(pdf.pages[:len(pages_text)]):
+                try:
+                    pages_text[index] = page.extract_text() or ""
+                except Exception:
+                    layout_extraction_failed = True
+    except Exception:
+        layout_extraction_failed = True
+
+    for index, page in enumerate(reader.pages):
+        if not pages_text[index].strip():
+            try:
+                pages_text[index] = page.extract_text() or ""
+            except Exception:
+                extraction_errors += 1
+
         for annotation_ref in page.get("/Annots", []):
             annotation = annotation_ref.get_object()
             action = annotation.get("/A")
@@ -751,6 +791,8 @@ def validate_and_extract_pdf(uploaded_file) -> tuple:
     if extraction_errors:
         return "", "Could not read all pages in this PDF. Please upload a readable, text-based PDF."
     if not text:
+        if layout_extraction_failed:
+            return "", "Could not extract text from this PDF. Please save and upload a readable, text-based PDF."
         return "", (
             "No selectable text was found in this PDF -- it may be a scanned image. "
             "OCR is not supported. Please upload a text-based PDF or type your details in the chat."

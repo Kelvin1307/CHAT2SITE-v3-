@@ -10,3 +10,4 @@ twilio
 groq
 edge-tts
 pypdf
+pdfplumber>=0.11.0,<0.11.10

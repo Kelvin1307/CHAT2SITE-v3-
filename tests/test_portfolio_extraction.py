@@ -1,11 +1,34 @@
 import json
 import unittest
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import portfolio_core
 
 
 class PortfolioExtractionTests(unittest.TestCase):
+    def test_pdf_extraction_prefers_reading_order_from_pdfplumber(self):
+        fallback_page = MagicMock()
+        fallback_page.extract_text.return_value = "misordered fallback text"
+        fallback_page.get.return_value = []
+        reader = SimpleNamespace(is_encrypted=False, pages=[fallback_page])
+
+        layout_page = MagicMock()
+        layout_page.extract_text.return_value = "Corrected reading order"
+        pdf_context = MagicMock()
+        pdf_context.__enter__.return_value = SimpleNamespace(pages=[layout_page])
+
+        with patch("pypdf.PdfReader", return_value=reader), patch(
+            "pdfplumber.open", return_value=pdf_context
+        ):
+            text, error = portfolio_core.validate_and_extract_pdf(
+                SimpleNamespace(getvalue=lambda: b"%PDF-1.7\nmock")
+            )
+
+        self.assertIsNone(error)
+        self.assertEqual(text, "Corrected reading order")
+        fallback_page.extract_text.assert_not_called()
+
     def test_extraction_prompt_asks_ai_to_synthesize_a_short_bio(self):
         prompts = []
         response = SimpleNamespace(
@@ -148,6 +171,28 @@ class PortfolioExtractionTests(unittest.TestCase):
         self.assertEqual(data["awards"], ["Top 10 Teams - Agentic AI Hackathon"])
         self.assertEqual(data["spoken_languages"], ["English (Fluent)", "Tamil (Native)"])
         self.assertTrue(portfolio_core.is_portfolio_data_complete(data))
+
+    def test_wrapped_award_lines_remain_one_award_each(self):
+        data = portfolio_core._parse_resume_text(
+            "Awards\n"
+            "Won First Prize in the science event\n"
+            "organized by the college.\n"
+            "Secured Second Position in the poster event\n"
+            "during the annual celebration.\n"
+        )
+
+        self.assertEqual(len(data["awards"]), 2)
+        self.assertIn("organized by the college", data["awards"][0])
+        self.assertIn("during the annual celebration", data["awards"][1])
+
+    def test_encoded_award_bullets_split_entries_on_the_same_line(self):
+        data = portfolio_core._parse_resume_text(
+            "Awards\n"
+            "(cid:127) Won First Prize in the science event "
+            "(cid:127) Secured Second Position in the poster event\n"
+        )
+
+        self.assertEqual(len(data["awards"]), 2)
 
     def test_resume_sections_and_entries_are_extracted_from_resume_layout(self):
         response = SimpleNamespace(
