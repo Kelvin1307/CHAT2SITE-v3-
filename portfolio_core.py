@@ -137,6 +137,9 @@ def _title_from_education_text(text: str) -> str:
 
 
 _SECTION_NAMES = {
+    "summary": "summary",
+    "profile": "summary",
+    "professional summary": "summary",
     "education": "education",
     "academic background": "education",
     "technical skills": "skills",
@@ -145,12 +148,25 @@ _SECTION_NAMES = {
     "work experience": "experience",
     "professional experience": "experience",
     "projects": "projects",
+    "project": "projects",
     "achievements": "awards",
     "awards": "awards",
     "certifications": "certifications",
+    "technical certification": "certifications",
+    "technical certifications": "certifications",
+    "technical certifiaction": "certifications",
     "certificates": "certifications",
     "languages": "spoken_languages",
     "pdf links": "pdf_links",
+}
+_NON_PORTFOLIO_SECTION_HEADINGS = {
+    "additional information",
+    "personal information",
+    "co curricular activities",
+    "co curricualr activities",
+    "extracurricular activities",
+    "activities",
+    "objective",
 }
 _DEGREE_PATTERN = re.compile(
     r"\b(B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E|M\.?\s*E|B\.?\s*Sc|M\.?\s*Sc|"
@@ -181,6 +197,8 @@ def _resume_sections(text: str) -> tuple[list[str], dict[str, list[str]]]:
         if section:
             current_section = section
             sections.setdefault(section, [])
+        elif heading in _NON_PORTFOLIO_SECTION_HEADINGS:
+            current_section = None
         elif current_section:
             sections[current_section].append(line)
         elif line:
@@ -208,6 +226,87 @@ def _resume_bullet_text(line: str) -> tuple[bool, str]:
     return False, line.strip()
 
 
+def _parse_resume_education(lines: list[str]) -> list[dict]:
+    numbered_lines = [
+        index for index, line in enumerate(lines)
+        if re.match(r"^\s*\d+[.)]\s+", line)
+    ]
+    blocks = []
+    if numbered_lines:
+        for index, start in enumerate(numbered_lines):
+            end = numbered_lines[index + 1] if index + 1 < len(numbered_lines) else len(lines)
+            blocks.append(lines[start:end])
+    else:
+        blocks = [lines]
+
+    education = []
+    for block in blocks:
+        content = [_clean_resume_line(line).strip() for line in block if line.strip()]
+        if not content:
+            continue
+        content[0] = re.sub(r"^\d+[.)]\s*", "", content[0])
+        block_text = " ".join(content)
+        date_match = _DATE_RANGE_PATTERN.search(block_text)
+        year_start, year_end = date_match.groups() if date_match else ("", "")
+        if not year_end:
+            completion_match = re.search(
+                r"(?:expected\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)"
+                r"[a-z]*\s+(\d{4})|completion\s+time\s*:\s*(?:expected\s+)?(\d{4})",
+                block_text,
+                re.IGNORECASE,
+            )
+            if completion_match:
+                year_end = completion_match.group(1) or completion_match.group(2)
+
+        grade_match = re.search(
+            r"\b(?:CGPA|Cumulative\s+GPA|GPA|Percentage)\s*:?\s*([\d.]+)\s*%?",
+            block_text,
+            re.IGNORECASE,
+        )
+        grade = grade_match.group(1) if grade_match else ""
+
+        degree_match = _DEGREE_PATTERN.search(block_text)
+        if degree_match:
+            degree = degree_match.group(1).strip()
+            institution = block_text[:degree_match.start()]
+            field = block_text[degree_match.end():]
+            field = re.split(
+                r"\b(?:CGPA|Cumulative\s+GPA|GPA|Percentage|Completion\s+Time)\b",
+                field,
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0]
+            field = re.sub(r"^\s*(?:in|of)\s+", "", field, flags=re.IGNORECASE)
+        else:
+            school_level = re.search(r"\b(Higher Secondary|Secondary)\b", block_text, re.IGNORECASE)
+            if school_level:
+                degree = school_level.group(1)
+                institution = block_text[:school_level.start()]
+                field = ""
+            else:
+                degree = ""
+                field = ""
+                institution = content[0]
+
+        institution = re.sub(r"\b\d{4}\s*(?:-|–|—|to)\s*\d{4}\b", "", institution, flags=re.IGNORECASE)
+        institution = re.sub(r"\(Expected\)", "", institution, flags=re.IGNORECASE)
+        institution = re.sub(r"\s+", " ", institution).strip(" ,;:-")
+        field = re.sub(r"\s+", " ", field).strip(" ,;:-")
+        field = re.sub(r"\bExpected\s+\w+\s+\d{4}\b", "", field, flags=re.IGNORECASE).strip(" ,;:-")
+
+        item = {
+            "institution": institution,
+            "degree": degree,
+            "field": field,
+            "year_start": year_start,
+            "year_end": year_end,
+            "grade": grade,
+        }
+        if any(item.values()):
+            education.append(item)
+    return education
+
+
 def _parse_resume_text(text: str) -> dict:
     header, sections = _resume_sections(text)
     if not sections:
@@ -216,6 +315,14 @@ def _parse_resume_text(text: str) -> dict:
     extracted = {}
     if header:
         extracted["name"] = _clean_resume_line(header[0])
+        if len(header) > 1:
+            candidate_title = _clean_resume_line(header[1])
+            if (
+                len(candidate_title) <= 80
+                and not _EMAIL_PATTERN.search(candidate_title)
+                and not re.search(r"\+?\d[\d\s().-]{7,}\d", candidate_title)
+            ):
+                extracted["title"] = candidate_title
         header_text = "\n".join(header)
         email_match = _EMAIL_PATTERN.search(header_text)
         if email_match:
@@ -250,41 +357,15 @@ def _parse_resume_text(text: str) -> dict:
         if match:
             extracted[field] = match
 
+    if sections.get("summary"):
+        summary = _clean_resume_paragraph(sections["summary"])
+        if summary:
+            extracted["bio"] = summary
+
     if sections.get("education"):
-        education_lines = sections["education"]
-        institution = ""
-        degree = ""
-        field = ""
-        year_start = ""
-        year_end = ""
-        grade = ""
-        for raw_line in education_lines:
-            date_match = _DATE_RANGE_PATTERN.search(raw_line)
-            if date_match:
-                year_start, year_end = date_match.groups()
-            line = _clean_resume_line(_DATE_RANGE_PATTERN.sub("", raw_line))
-            line = re.sub(r"\s*\(Expected\)?", "", line, flags=re.IGNORECASE).strip(" -()")
-            grade_match = re.search(r"\b(?:CGPA|GPA)\s*:?\s*([\d.]+)", line, re.IGNORECASE)
-            if grade_match:
-                grade = grade_match.group(1)
-                line = re.sub(r"\b(?:CGPA|GPA)\s*:?.*$", "", line, flags=re.IGNORECASE).strip()
-            degree_match = _DEGREE_PATTERN.search(line)
-            if degree_match:
-                degree = degree_match.group(1).strip()
-                field = line[degree_match.end():].strip(" ,:-")
-                field = re.sub(r"^(?:in|of)\s+", "", field, flags=re.IGNORECASE)
-            elif line and not institution:
-                institution = line
-        education = {
-            "institution": institution,
-            "degree": degree,
-            "field": field,
-            "year_start": year_start,
-            "year_end": year_end,
-            "grade": grade,
-        }
-        if any(education.values()):
-            extracted["education"] = [education]
+        education = _parse_resume_education(sections["education"])
+        if education:
+            extracted["education"] = education
         if not extracted.get("title"):
             extracted["title"] = _title_from_education_text(text)
 
@@ -312,17 +393,23 @@ def _parse_resume_text(text: str) -> dict:
         if header_index is not None:
             raw_experience = lines[header_index]
             normalized_experience = _clean_resume_line(raw_experience)
-            separator = re.search(r"\s+-\s+", normalized_experience)
-            role = normalized_experience[:separator.start()].strip() if separator else ""
-            remainder = normalized_experience[separator.end():].strip() if separator else normalized_experience
             duration_match = _MONTH_RANGE_PATTERN.search(normalized_experience)
             duration = duration_match.group(0).replace("\uFFFD", "-") if duration_match else ""
-            company = remainder
-            if duration_match:
-                company = normalized_experience[separator.end():duration_match.start()].strip(" -|,") if separator else ""
+            role_and_company = (
+                normalized_experience[:duration_match.start()]
+                if duration_match
+                else normalized_experience
+            )
+            separator = re.search(r"\s+-\s+|\s+\|\s+", role_and_company)
+            role = role_and_company[:separator.start()].strip() if separator else role_and_company.strip(" -|,")
+            company = role_and_company[separator.end():].strip(" -|,") if separator else ""
 
             descriptions = []
-            for raw_line in lines[header_index + 1:]:
+            detail_lines = lines[header_index + 1:]
+            if not company and detail_lines and not _resume_bullet_text(detail_lines[0])[0]:
+                company = _clean_resume_line(detail_lines[0]).strip(" -|,")
+                detail_lines = detail_lines[1:]
+            for raw_line in detail_lines:
                 is_bullet, content = _resume_bullet_text(raw_line)
                 content = _clean_resume_line(content)
                 if not content:
@@ -347,19 +434,49 @@ def _parse_resume_text(text: str) -> dict:
         def finish_project():
             if current_project is None:
                 return
-            current_project["description"] = _clean_resume_paragraph(current_description)
+            current_project["description"] = _clean_resume_paragraph(
+                [current_project.get("description", ""), *current_description]
+            )
             projects.append(current_project.copy())
 
         for raw_line in sections["projects"]:
             line = raw_line.strip()
-            if "|" in line and not _resume_bullet_text(line)[0]:
+            is_bullet, content = _resume_bullet_text(line)
+            project_separator = re.search(r"\s*:-\s*", content)
+            is_description = bool(
+                re.match(
+                    r"^(?:built|created|developed|implemented|designed|led|worked|used|"
+                    r"applied|prepared|contributed|currently|responsible)\b",
+                    content,
+                    re.IGNORECASE,
+                )
+                or content.endswith((".", "!", "?"))
+            )
+            starts_project = (
+                "|" in content
+                or project_separator is not None
+                or current_project is None
+                or (is_bullet and not is_description)
+            )
+            if starts_project:
                 finish_project()
-                name, tech_text = line.split("|", 1)
+                category = ""
+                if "|" in content and not project_separator:
+                    name, tech_text = content.split("|", 1)
+                elif project_separator:
+                    category = content[:project_separator.start()].strip(" -:")
+                    name = content[project_separator.end():].strip()
+                    tech_text = ""
+                else:
+                    name, tech_text = content, ""
+                name, _, stage = name.partition(";")
                 has_demo_link = bool(re.search(r"\bLive Demo\b", tech_text, re.IGNORECASE))
                 tech_text = re.sub(r"\bLive Demo\b", "", tech_text, flags=re.IGNORECASE)
                 current_project = {
                     "name": re.sub(r"\s+", " ", _clean_resume_line(name)).strip(" -"),
-                    "description": "",
+                    "description": _clean_resume_paragraph(
+                        [value for value in (category, stage.strip()) if value]
+                    ),
                     "url": "",
                     "tech": [item.strip() for item in tech_text.split(",") if item.strip()],
                     "_has_demo_link": has_demo_link,
@@ -412,9 +529,8 @@ def _merge_extracted_lists(field: str, fallback: list, model_values: list) -> li
         "awards": "title",
         "certifications": "name",
     }.get(field)
-    merged = []
-    positions = {}
-    for item in fallback + model_values:
+
+    def identity_for(item):
         if isinstance(item, dict):
             identity_text = str(item.get(identity_field, "") if identity_field else "")
             if field == "experience":
@@ -422,7 +538,18 @@ def _merge_extracted_lists(field: str, fallback: list, model_values: list) -> li
         else:
             identity_text = str(item)
         identity = re.sub(r"\s*[-\u2013\u2014]\s*", " ", identity_text.casefold())
-        identity = re.sub(r"\s+", " ", identity).strip()
+        return re.sub(r"\s+", " ", identity).strip()
+
+    fallback_identities = {identity_for(item) for item in fallback if identity_for(item)}
+    merged = []
+    positions = {}
+    for item, is_fallback in (
+        [(item, True) for item in fallback]
+        + [(item, False) for item in model_values]
+    ):
+        identity = identity_for(item)
+        if not is_fallback and fallback_identities and identity not in fallback_identities:
+            continue
         if not identity or identity not in positions:
             if isinstance(item, dict):
                 item = dict(item)
@@ -487,7 +614,9 @@ def extract_portfolio_json(conversation: list, llm_instance=None) -> dict:
     normalized = normalize_portfolio_data(parsed)
     fallback = _parse_resume_text(joined)
     for key in ("name", "title", "bio", "location", "email", "phone", "linkedin", "github", "leetcode", "website"):
-        if not normalized[key] and fallback.get(key):
+        if fallback.get(key) and key != "bio":
+            normalized[key] = fallback[key]
+        elif not normalized[key] and fallback.get(key):
             normalized[key] = fallback[key]
     for key in ("skills", "education", "experience", "projects", "certifications", "awards", "spoken_languages"):
         normalized[key] = _merge_extracted_lists(key, fallback.get(key, []), normalized[key])

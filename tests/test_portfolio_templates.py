@@ -57,6 +57,23 @@ class PortfolioTemplateTests(unittest.TestCase):
             rendered = render_record(data, get_template_path(entry["id"]))
             self.assertIn("</html>", rendered.lower(), f"template {entry['id']}")
 
+    def test_all_portfolio_templates_conditionally_render_projects_and_awards(self):
+        for template_id in PORTFOLIO_IDS:
+            data = {
+                **PORTFOLIO_DATA,
+                "projects": [{"name": "resume_project_sentinel", "description": "", "url": "", "tech": []}],
+                "awards": ["resume_award_sentinel"],
+            }
+            rendered = render_record(data, get_template_path(template_id))
+            self.assertIn("resume_project_sentinel", rendered.lower(), template_id)
+            self.assertIn("resume_award_sentinel", rendered.lower(), template_id)
+
+            data["projects"] = []
+            data["awards"] = []
+            rendered_without_sections = render_record(data, get_template_path(template_id))
+            self.assertNotIn("resume_project_sentinel", rendered_without_sections.lower(), template_id)
+            self.assertNotIn("resume_award_sentinel", rendered_without_sections.lower(), template_id)
+
     def test_business_pages_preserve_template_sections_and_sanitize_links(self):
         for template_id in BUSINESS_IDS:
             rendered = render_record(BUSINESS_DATA, get_template_path(template_id))

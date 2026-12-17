@@ -149,6 +149,65 @@ class PortfolioExtractionTests(unittest.TestCase):
         self.assertEqual(data["spoken_languages"], ["English (Fluent)", "Tamil (Native)"])
         self.assertTrue(portfolio_core.is_portfolio_data_complete(data))
 
+    def test_resume_sections_and_entries_are_extracted_from_resume_layout(self):
+        response = SimpleNamespace(content=json.dumps({}))
+        llm = SimpleNamespace(invoke=lambda prompt: response)
+        resume_text = (
+            "ASHIKA S ACHARIA\n"
+            "COLLEGE STUDENT\n"
+            "ashikasacharia2006@gmail.com • www.linkedin.com/in/ashika-s-acharia-b85073332\n"
+            "SUMMARY\n"
+            "3rd-year B.Tech student in Artificial Intelligence and Data Science with basic skills in Python.\n"
+            "WORK EXPERIENCE\n"
+            "AI for Sustainability Virtual Intern Dec 2025 – Jan 2026\n"
+            "1M1B (One Million for One Billion) in collaboration with IBM SkillsBuild | Supported by AICTE\n"
+            "• Applied Artificial Intelligence concepts to analyze real-world challenges.\n"
+            "EDUCATION\n"
+            "1) Sri Sairam Engineering College, Chennai, Tamil Nadu, B.Tech in Artificial Intelligence and Data Science\n"
+            "CGPA: 8.94 ; Cumulative GPA: 9.15\n"
+            "Completion Time: Expected May 2028\n"
+            "2) Scholars Home International School, Greater Noida, Uttar Pradesh, Higher Secondary\n"
+            "Percentage: 92.8%\n"
+            "Completion Time: March 2024\n"
+            "3) Ursuline Convent Senior Secondary School, Greater Noida, Uttar Pradesh, Secondary\n"
+            "Percentage: 96.6%\n"
+            "Completion Time: March 2022\n"
+            "TECHNICAL CERTIFIACTION\n"
+            "NPTEL: Design Thinking - A Primer, Learning Analytics Tools\n"
+            "PROJECTS\n"
+            "Live in Lab / Main Project:- SevaBot: AI Based Chatbot for Social Assistance; currently in Prototype Stage\n"
+            "AI Mini Project:- Artify: AI based Text to Image Converter\n"
+            "Java Mini Project:- Online Job Portal\n"
+            "Web Wonders - Workshop on Web Development:- Movie Recommendation Website\n"
+            "Audionex Techsprint:- MusicFlow: Navigating the Complexities of Music Distribution\n"
+            "SKILLS\n"
+            "TECHNICAL: Python, Prolog, C Programming, Data Analysis\n"
+            "CO-CURRICUALR ACTIVITIES\n"
+            "Communicator of Sairam UHV Cell\n"
+            "ACHIEVEMENTS\n"
+            "Won High Commendation Award in Sairam INTRAMUN, for UNEP committee.\n"
+            "Won First Prize in Switchflix event as part of National Science Day Celebration 2025.\n"
+        )
+
+        data = portfolio_core.extract_portfolio_json([resume_text], llm)
+
+        self.assertEqual(data["name"], "ASHIKA S ACHARIA")
+        self.assertEqual(data["title"], "COLLEGE STUDENT")
+        self.assertIn("3rd-year B.Tech student", data["bio"])
+        self.assertEqual(data["experience"][0]["role"], "AI for Sustainability Virtual Intern")
+        self.assertIn("1M1B", data["experience"][0]["company"])
+        self.assertEqual(len(data["education"]), 3)
+        self.assertEqual(data["education"][0]["institution"], "Sri Sairam Engineering College, Chennai, Tamil Nadu")
+        self.assertEqual(data["education"][0]["year_end"], "2028")
+        self.assertEqual(data["education"][1]["degree"], "Higher Secondary")
+        self.assertEqual(len(data["projects"]), 5)
+        self.assertEqual(data["projects"][0]["name"], "SevaBot: AI Based Chatbot for Social Assistance")
+        self.assertIn("Prototype Stage", data["projects"][0]["description"])
+        self.assertIn("Movie Recommendation Website", [project["name"] for project in data["projects"]])
+        self.assertEqual(len(data["awards"]), 2)
+        self.assertTrue(any("High Commendation" in award for award in data["awards"]))
+        self.assertNotIn("Communicator of Sairam UHV Cell", data["skills"])
+
 
 if __name__ == "__main__":
     unittest.main()

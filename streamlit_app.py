@@ -1283,17 +1283,7 @@ def screen_dashboard():
 
     new_name = st.text_input("Project name", key="new_project_name", placeholder="e.g. My Bakery Website")
 
-    col_bus, col_port = st.columns(2)
-    with col_bus:
-        if st.button("Business website", key="btn_new_business", width="stretch"):
-            name = new_name.strip() or "Untitled Business Site"
-            new_proj = mdb.create_project(
-                user_id=user["user_id"],
-                project_name=name,
-                project_type="business",
-            )
-            _start_chat_for_project(new_proj)
-            st.rerun()
+    _, col_port, _ = st.columns([1, 2, 1])
     with col_port:
         if st.button("Student portfolio", key="btn_new_portfolio", width="stretch"):
             name = new_name.strip() or "My Portfolio"
