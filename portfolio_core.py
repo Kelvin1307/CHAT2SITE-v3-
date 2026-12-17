@@ -33,10 +33,21 @@ PORTFOLIO_SYSTEM_PROMPT = """You are a resume parser for a portfolio website bui
 
 Extract ONLY portfolio-relevant information from the resume text below.
 
-STRICT RULES:
+FIELD EXTRACTION RULES:
+- Read section headings and nearby labels to identify each field. Resume text may have broken lines, columns, bullets, page headers, or numbered entries. Reconstruct a field only when its relationship is clear from the text; do not move nearby text into a different field just because of extraction order.
+- "name" must be the person's actual name, usually in the resume header. Never use a summary sentence, degree, job title, school, company, email address, or the first sentence of the resume as the name. If the person's name is unclear, return "".
+- "title" must be a short professional role or student field, not a copied education entry. For a student, use a concise form such as "Artificial Intelligence and Data Science Student" or "B.Tech Student in Artificial Intelligence and Data Science", based on the stated program. Never include a list number, school name, location, grade, or full education row in the title. Do not invent a role that the resume does not support; return "" if no suitable role or field can be established.
+- Keep contact fields separate: "email" contains only an email address; "phone" contains only a phone number; "location" contains only a city, region, or country. Never place email, phone, profile links, or address text in "experience". Do not return a full street address.
+- "education" contains one object per education entry. Separate institution, degree, field, dates, and grade into their matching properties. Ignore list numbering such as "1)" and do not treat an institution name as the person's title. Do not combine multiple schools into one entry.
+- "experience" contains only work, internship, or professional experience stated under a relevant heading. Map the position to "role", employer to "company", dates to "duration", and work-related duties to "description". Do not include contact details, profile URLs, location/address lines, education, or unrelated text. If a value cannot be confidently assigned, leave it empty.
+- "projects" contains one object per named project. Preserve the actual project name. Put a project category, event, or stage/status in "description" when useful; do not mistake those labels for the person's title or merge separate projects.
+- Keep "awards" separate from "certifications". Extract only explicit awards into "awards" and credentials/courses into "certifications". Do not classify clubs, volunteering, or activities as awards unless the resume explicitly describes an award.
+- Extract skills from skill sections only. Do not add schools, courses, extracurricular activities, job duties, or contact details as skills.
+
+OUTPUT RULES:
 - Return ONLY valid JSON - no markdown, no explanations, no code blocks.
 - Extract only what is explicitly stated. DO NOT invent or fabricate any detail.
-- If education lists a degree or field of study and no current role is given, use the degree/field as the title.
+- If no current role is given but a degree or field of study is explicit, form a concise student title from that field as described above; do not copy the full education line.
 - Write "bio" as a concise 1-2 sentence portfolio introduction based only on the person's stated education, experience, skills, and projects. Do not copy resume section labels or invent details. If there are no useful facts, use "".
 - NEVER include: date of birth, government IDs (Aadhar, SSN, Passport), full street address, references.
 - For projects: include "url" only if a real URL is explicitly in the resume text. Otherwise set it to "".
@@ -95,10 +106,6 @@ IMPORTANT: Respond ONLY with plain conversational text. No JSON, no structured d
 PORTFOLIO_START = (
     "Hi! I'll help you create a personal portfolio website.\n"
     "You can upload a PDF resume to auto-fill the details, or just tell me about yourself. "
-    "When you process a resume, its extracted text and embedded links are sent to our "
-    "configured AI provider. The original PDF is kept in this session and included as a "
-    "public download if you publish your portfolio; it is not stored in your account.\n"
-    "Let's start -- what's your name and what are you studying or working as?"
 )
 
 
