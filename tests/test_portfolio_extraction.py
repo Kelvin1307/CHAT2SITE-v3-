@@ -83,7 +83,7 @@ class PortfolioExtractionTests(unittest.TestCase):
 
         data = portfolio_core.extract_portfolio_json([resume_text], llm)
 
-        self.assertEqual(data["title"], "B.Tech Artificial Intelligence and Data Science")
+        self.assertEqual(data["title"], "Artificial Intelligence and Data Science Student")
         self.assertTrue(portfolio_core.is_portfolio_data_complete(data))
 
     def test_resume_text_fills_missing_fields_and_pdf_hyperlinks(self):
@@ -150,18 +150,36 @@ class PortfolioExtractionTests(unittest.TestCase):
         self.assertTrue(portfolio_core.is_portfolio_data_complete(data))
 
     def test_resume_sections_and_entries_are_extracted_from_resume_layout(self):
-        response = SimpleNamespace(content=json.dumps({}))
+        response = SimpleNamespace(
+            content=json.dumps(
+                {
+                    "name": "3rd-year B.Tech student in Artificial Intelligence and Data Science with basic skills in Python",
+                    "title": "1) Sri Sairam Engineering College, Chennai, Tamil Nadu, B.Tech in Artificial Intelligence and Data Science",
+                    "education": [{"institution": "1M1B in collaboration with IBM SkillsBuild"}],
+                    "experience": [{
+                        "company": "candidate@example.test • www.linkedin.com/in/candidate • +91 9000000000 • Flat no.-301, Chennai",
+                        "role": "COLLEGE STUDENT AI for Sustainability Virtual Intern",
+                        "duration": "Dec 2025 - Jan 2026",
+                        "description": "",
+                    }],
+                    "projects": [{"name": "SevaBot; Artify; Online Job Portal; Movie Recommendation Website; MusicFlow"}],
+                }
+            )
+        )
         llm = SimpleNamespace(invoke=lambda prompt: response)
         resume_text = (
-            "ASHIKA S ACHARIA\n"
+            "Candidate Example\n"
             "COLLEGE STUDENT\n"
-            "ashikasacharia2006@gmail.com • www.linkedin.com/in/ashika-s-acharia-b85073332\n"
+            "candidate@example.test • www.linkedin.com/in/candidate\n"
+            "+91 9000000000 • Flat no.-301, Example Apartments, Chennai - 600066\n"
             "SUMMARY\n"
-            "3rd-year B.Tech student in Artificial Intelligence and Data Science with basic skills in Python.\n"
+            "3rd-year B.Tech student in Artificial Intelligence and Data Science with basic skills in Python, Prolog, and C, and foundational experience in AI and data analysis. Seeking hands-on learning through projects, internships, and technology events.\n"
             "WORK EXPERIENCE\n"
             "AI for Sustainability Virtual Intern Dec 2025 – Jan 2026\n"
             "1M1B (One Million for One Billion) in collaboration with IBM SkillsBuild | Supported by AICTE\n"
             "• Applied Artificial Intelligence concepts to analyze real-world challenges.\n"
+            "• Developed solutions using Agentic AI concepts and Retrieval-Augmented Generation systems.\n"
+            "• Prepared presentations and analytical reports explaining AI solutions and their potential real-world impact.\n"
             "EDUCATION\n"
             "1) Sri Sairam Engineering College, Chennai, Tamil Nadu, B.Tech in Artificial Intelligence and Data Science\n"
             "CGPA: 8.94 ; Cumulative GPA: 9.15\n"
@@ -173,7 +191,13 @@ class PortfolioExtractionTests(unittest.TestCase):
             "Percentage: 96.6%\n"
             "Completion Time: March 2022\n"
             "TECHNICAL CERTIFIACTION\n"
-            "NPTEL: Design Thinking - A Primer, Learning Analytics Tools\n"
+            "NPTEL: Design Thinking - A Primer, United Nations Sustainable Development Goals, Learning Analytics Tools, Developing Soft Skills and Personality, Introduction to Industry 4.0 and Industrial Internet of Things, Forests and their Management\n"
+            "CISCO: Networking Basics, Introduction to Modern AI\n"
+            "IBM SkillsBuild: AI Literacy, Make Agentic AI Work for You, 1M1B Think Beyond: Shape Future with Intelligence\n"
+            "MongoDB: MongoDB Basics, AI Agents with MongoDB\n"
+            "IITB Spoken Tutorial: C and Arduino\n"
+            "Udemy: AI in Healthcare, Generative AI in Testing, Master in Digital, Internet and Social Media Marketing, Canva AI, Mastering MySQL, Deep Reinforcement Learning using Python\n"
+            "Coursera: Business Analysis & Process Management\n"
             "PROJECTS\n"
             "Live in Lab / Main Project:- SevaBot: AI Based Chatbot for Social Assistance; currently in Prototype Stage\n"
             "AI Mini Project:- Artify: AI based Text to Image Converter\n"
@@ -181,21 +205,33 @@ class PortfolioExtractionTests(unittest.TestCase):
             "Web Wonders - Workshop on Web Development:- Movie Recommendation Website\n"
             "Audionex Techsprint:- MusicFlow: Navigating the Complexities of Music Distribution\n"
             "SKILLS\n"
-            "TECHNICAL: Python, Prolog, C Programming, Data Analysis\n"
+            "TECHNICAL: Python, Prolog, C Programming, Machine Learning Basics, Data Analysis, Networking Basics, Web Development Fundamentals, Jupyter Notebook\n"
+            "NON - TECHNICAL: Public Speaking, Leadership, Well Presenter, Communicator, Punctuality, Smart Working, Digital Poster Designing\n"
             "CO-CURRICUALR ACTIVITIES\n"
-            "Communicator of Sairam UHV Cell\n"
+            "Communicator of Sairam UHV Cell\nCurrent Class Representative\nStudent Member of Sairam UBA, YUCI, and IEEE\nVolunteered in Department Symposium, Conference, INNOVA TN Event, etc.\n"
             "ACHIEVEMENTS\n"
             "Won High Commendation Award in Sairam INTRAMUN, for UNEP committee.\n"
-            "Won First Prize in Switchflix event as part of National Science Day Celebration 2025.\n"
+            "Won First Prize worth Rs. 1000 in Switchflix event as part of National Science Day Celebration 2025.\n"
+            "Won Second Prize worth Rs. 750 in ViralLoLgrithms, as part of IEEE Day Celebration 2025.\n"
+            "Secured Second Position in Poster Making event as part of World Student's Day Celebration 2025.\n"
+            "Won First Prize overall, school-wise, and class-wise in Sairam 17 in 7 Campaign; net cash prize Rs. 7,750.\n"
+            "ADDITIONAL INFORMATION\n"
+            "Date of Birth: 18th August 2006\nNationality: Indian\nBlood Group: O +ve\n"
+            "Languages Known\nEnglish, Hindi, Malayalam, Tamil\n"
+            "Hobbies: Listening Music, Reading Comic Books, Writing Stories\n"
+            "PDF Links\nmailto:candidate@example.test\nhttps://www.linkedin.com/in/candidate\n"
         )
 
         data = portfolio_core.extract_portfolio_json([resume_text], llm)
 
-        self.assertEqual(data["name"], "ASHIKA S ACHARIA")
-        self.assertEqual(data["title"], "COLLEGE STUDENT")
+        self.assertEqual(data["name"], "Candidate Example")
+        self.assertEqual(data["title"], "Artificial Intelligence and Data Science Student")
         self.assertIn("3rd-year B.Tech student", data["bio"])
+        self.assertEqual(data["email"], "candidate@example.test")
+        self.assertEqual(data["phone"], "+91 9000000000")
         self.assertEqual(data["experience"][0]["role"], "AI for Sustainability Virtual Intern")
         self.assertIn("1M1B", data["experience"][0]["company"])
+        self.assertNotIn("Flat no.", json.dumps(data))
         self.assertEqual(len(data["education"]), 3)
         self.assertEqual(data["education"][0]["institution"], "Sri Sairam Engineering College, Chennai, Tamil Nadu")
         self.assertEqual(data["education"][0]["year_end"], "2028")
@@ -204,9 +240,14 @@ class PortfolioExtractionTests(unittest.TestCase):
         self.assertEqual(data["projects"][0]["name"], "SevaBot: AI Based Chatbot for Social Assistance")
         self.assertIn("Prototype Stage", data["projects"][0]["description"])
         self.assertIn("Movie Recommendation Website", [project["name"] for project in data["projects"]])
-        self.assertEqual(len(data["awards"]), 2)
+        self.assertEqual(len(data["awards"]), 5)
         self.assertTrue(any("High Commendation" in award for award in data["awards"]))
+        self.assertEqual(
+            data["spoken_languages"],
+            ["English", "Hindi", "Malayalam", "Tamil"],
+        )
         self.assertNotIn("Communicator of Sairam UHV Cell", data["skills"])
+        self.assertNotIn("18th August 2006", json.dumps(data))
 
 
 if __name__ == "__main__":

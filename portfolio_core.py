@@ -39,10 +39,12 @@ FIELD EXTRACTION RULES:
 - "title" must be a short professional role or student field, not a copied education entry. For a student, use a concise form such as "Artificial Intelligence and Data Science Student" or "B.Tech Student in Artificial Intelligence and Data Science", based on the stated program. Never include a list number, school name, location, grade, or full education row in the title. Do not invent a role that the resume does not support; return "" if no suitable role or field can be established.
 - Keep contact fields separate: "email" contains only an email address; "phone" contains only a phone number; "location" contains only a city, region, or country. Never place email, phone, profile links, or address text in "experience". Do not return a full street address.
 - "education" contains one object per education entry. Separate institution, degree, field, dates, and grade into their matching properties. Ignore list numbering such as "1)" and do not treat an institution name as the person's title. Do not combine multiple schools into one entry.
+- When a header gives only a generic label such as "College Student" and education names a specific field, use the field as the concise student title. Before returning, check that the title is not a numbered education row and that experience contains no email, phone number, URL, or address.
 - "experience" contains only work, internship, or professional experience stated under a relevant heading. Map the position to "role", employer to "company", dates to "duration", and work-related duties to "description". Do not include contact details, profile URLs, location/address lines, education, or unrelated text. If a value cannot be confidently assigned, leave it empty.
 - "projects" contains one object per named project. Preserve the actual project name. Put a project category, event, or stage/status in "description" when useful; do not mistake those labels for the person's title or merge separate projects.
 - Keep "awards" separate from "certifications". Extract only explicit awards into "awards" and credentials/courses into "certifications". Do not classify clubs, volunteering, or activities as awards unless the resume explicitly describes an award.
 - Extract skills from skill sections only. Do not add schools, courses, extracurricular activities, job duties, or contact details as skills.
+- Final check: the name is a person's name; the title is a concise role/field rather than a numbered school entry; contact values contain only contact information; and every experience, education, project, award, and certification belongs to its matching section. If a value fails this check, correct it from clear resume evidence or leave it empty.
 
 OUTPUT RULES:
 - Return ONLY valid JSON - no markdown, no explanations, no code blocks.
@@ -137,9 +139,20 @@ def _title_from_education_text(text: str) -> str:
             "achievements", "certifications", "languages",
         }:
             break
-        if in_education and degree_pattern.search(line):
-            title = re.split(r"\b(?:CGPA|GPA|Grade)\s*:?", line, maxsplit=1, flags=re.IGNORECASE)[0]
-            return title.strip(" \t|:-")
+        if in_education:
+            degree_match = degree_pattern.search(line)
+            if degree_match:
+                field = line[degree_match.end():]
+                field = re.split(
+                    r"\b(?:CGPA|Cumulative\s+GPA|GPA|Grade|Percentage|Completion\s+Time)\b",
+                    field,
+                    maxsplit=1,
+                    flags=re.IGNORECASE,
+                )[0]
+                field = re.sub(r"^\s*(?:in|of)\s+", "", field, flags=re.IGNORECASE)
+                field = re.sub(r"\bExpected\s+\w+\s+\d{4}\b", "", field, flags=re.IGNORECASE)
+                field = field.strip(" \t,;:-()")
+                return f"{field} Student" if field else f"{degree_match.group(0).strip()} Student"
     return ""
 
 
@@ -164,6 +177,7 @@ _SECTION_NAMES = {
     "technical certifiaction": "certifications",
     "certificates": "certifications",
     "languages": "spoken_languages",
+    "languages known": "spoken_languages",
     "pdf links": "pdf_links",
 }
 _NON_PORTFOLIO_SECTION_HEADINGS = {
@@ -174,6 +188,8 @@ _NON_PORTFOLIO_SECTION_HEADINGS = {
     "extracurricular activities",
     "activities",
     "objective",
+    "hobbies",
+    "interests",
 }
 _DEGREE_PATTERN = re.compile(
     r"\b(B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E|M\.?\s*E|B\.?\s*Sc|M\.?\s*Sc|"
@@ -204,7 +220,7 @@ def _resume_sections(text: str) -> tuple[list[str], dict[str, list[str]]]:
         if section:
             current_section = section
             sections.setdefault(section, [])
-        elif heading in _NON_PORTFOLIO_SECTION_HEADINGS:
+        elif heading in _NON_PORTFOLIO_SECTION_HEADINGS or heading.startswith(("hobbies ", "interests ")):
             current_section = None
         elif current_section:
             sections[current_section].append(line)
@@ -324,8 +340,16 @@ def _parse_resume_text(text: str) -> dict:
         extracted["name"] = _clean_resume_line(header[0])
         if len(header) > 1:
             candidate_title = _clean_resume_line(header[1])
+            generic_titles = {
+                "student",
+                "college student",
+                "university student",
+                "undergraduate student",
+                "graduate student",
+            }
             if (
                 len(candidate_title) <= 80
+                and candidate_title.casefold().strip(" .") not in generic_titles
                 and not _EMAIL_PATTERN.search(candidate_title)
                 and not re.search(r"\+?\d[\d\s().-]{7,}\d", candidate_title)
             ):
