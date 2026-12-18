@@ -491,6 +491,14 @@ def _merge_portfolio_data(existing: dict, extracted: dict) -> dict:
     return merged
 
 
+def _portfolio_optional_details_were_offered() -> bool:
+    return any(
+        message.get("role") == "assistant"
+        and portfolio.PORTFOLIO_OPTIONAL_PROMPT_PREFIX in message.get("content", "")
+        for message in st.session_state.conversation
+    )
+
+
 def run_bot_reply() -> str:
     ptype = _s("project_type", "business")
 
@@ -513,6 +521,10 @@ def run_bot_reply() -> str:
             return f"I couldn't extract your portfolio details just now: {exc}. Please try again."
 
         if portfolio.is_portfolio_data_complete(pd_data):
+            optional_prompt = portfolio.portfolio_optional_details_prompt(pd_data)
+            if optional_prompt and not _portfolio_optional_details_were_offered():
+                _set("template_selection_pending", False)
+                return optional_prompt
             if not _s("selected_template_id"):
                 _set("template_selection_pending", True)
             return (
@@ -520,8 +532,17 @@ def run_bot_reply() -> str:
                 "or say 'publish' and I'll pick a suitable one."
             )
 
+        missing_fields = portfolio.portfolio_missing_required_fields(pd_data)
         messages = [
             {"role": "system", "content": portfolio.PORTFOLIO_CONVO_PROMPT},
+            {
+                "role": "system",
+                "content": (
+                    "Required-field validation is incomplete. Ask only for these missing items: "
+                    + ", ".join(missing_fields)
+                    + ". Do not ask for fields already present."
+                ),
+            },
             *st.session_state.conversation[-18:],
         ]
         response = st.session_state.llm.invoke(messages)
@@ -787,7 +808,11 @@ def handle_user_input(user_text: str) -> None:
             user_text,
             flags=re.IGNORECASE,
         ).strip(" .,!?:;")
-        if other_details or len(get_user_transcript()) > 1:
+        if (
+            other_details
+            or len(get_user_transcript()) > 1
+            or _s("project_type") == "student_portfolio"
+        ):
             try:
                 bot_text = run_bot_reply()
             except Exception as exc:
@@ -795,6 +820,17 @@ def handle_user_input(user_text: str) -> None:
                 st.session_state.last_error = str(exc)
             st.session_state.chat_history.append(("assistant", bot_text))
             st.session_state.conversation.append({"role": "assistant", "content": bot_text})
+
+            if (
+                _s("project_type") == "student_portfolio"
+                and bot_text.startswith("I couldn't extract your portfolio details just now:")
+            ):
+                _persist_active_project()
+                return
+
+            if bot_text.startswith(portfolio.PORTFOLIO_OPTIONAL_PROMPT_PREFIX):
+                _persist_active_project()
+                return
 
             proj = _s("active_project") or {}
             site_data = proj.get("site_data") or {}
@@ -873,7 +909,7 @@ def _handle_resume_upload(uploaded_file) -> None:
 
     _set("project_type", "student_portfolio")
     _set("selected_template_id", None)
-    _set("template_selection_pending", True)
+    _set("template_selection_pending", False)
     _set("portfolio_data", pd_data)
     _set("resume_processed", True)
     _set("resume_pdf_bytes", uploaded_file.getvalue())
@@ -980,29 +1016,25 @@ def _handle_resume_upload(uploaded_file) -> None:
     if spoken_languages:
         summary_lines.append(f"- **Languages:** {', '.join(spoken_languages)}")
 
-    missing = []
-    if not pd_data.get("name"):
-        missing.append("your name")
-    if not pd_data.get("title"):
-        missing.append("your role or field of study")
-    if not any(pd_data.get(key) for key in ("skills", "education", "projects")):
-        missing.append("at least one skill, education entry, or project")
-    if not pd_data.get("bio"):
-        missing.append("a short bio")
-    if not pd_data.get("email"):
-        missing.append("your email")
-
     summary_lines.append("")
     ready = portfolio.is_portfolio_data_complete(pd_data)
-    _set("template_selection_pending", ready)
-    if missing and not ready:
-        summary_lines.append(f"To continue, could you share {' and '.join(missing)}?")
-    elif missing:
+    if not ready:
+        _set("template_selection_pending", False)
+        missing = portfolio.portfolio_missing_required_fields(pd_data)
         summary_lines.append(
-            f"Your template cards are ready. If you'd like, also share {' and '.join(missing)}."
+            f"To continue, please share {' and '.join(missing)}."
         )
     else:
-        summary_lines.append("Choose a portfolio template below, or say 'publish' and I'll pick one for you.")
+        optional_prompt = portfolio.portfolio_optional_details_prompt(pd_data)
+        if optional_prompt and not _portfolio_optional_details_were_offered():
+            _set("template_selection_pending", False)
+            summary_lines.append(optional_prompt)
+        else:
+            _set("template_selection_pending", True)
+            summary_lines.append(
+                "Your portfolio details are ready. Choose a template below, "
+                "or say 'publish' and I'll pick one for you."
+            )
 
     summary = "\n".join(summary_lines)
     st.session_state.chat_history.append(("assistant", summary))
@@ -1679,7 +1711,7 @@ def screen_chat():
             format_message(role, display_text, key=f"chat_message_{index}")
             if has_payment_prompt and pending_payment:
                 if st.button(
-                    "Complete payment",
+                    "Complete payment of ₹9 to reveal your site",
                     key=f"complete_portfolio_payment_{proj['project_id']}_{index}",
                 ):
                     _set("portfolio_payment_url", pending_payment["short_url"])

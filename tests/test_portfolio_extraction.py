@@ -48,6 +48,8 @@ class PortfolioExtractionTests(unittest.TestCase):
             llm,
         )
 
+        self.assertIn("resumes and chat conversations", prompts[0])
+        self.assertIn("directly states skills in conversation", prompts[0])
         self.assertIn("concise 1-2 sentence portfolio introduction", prompts[0])
         self.assertEqual(
             data["bio"],
@@ -90,24 +92,83 @@ class PortfolioExtractionTests(unittest.TestCase):
             content=json.dumps(
                 {
                     "name": "Timothy Kelvin M",
-                    "skills": ["Python"],
+                    "location": "Chennai",
+                    "email": "timothy@example.test",
+                    "skills": ["Python", "Java", "SQL"],
                     "projects": [{"name": "Chat2Site"}],
                 }
             )
         )
         llm = SimpleNamespace(invoke=lambda prompt: response)
         resume_text = (
+            "Timothy Kelvin M\n"
+            "Chennai | timothy@example.test\n"
             "Education\n"
             "Sri Sairam Engineering College, Chennai 2024 - 2028 (Expected)\n"
             "B.Tech Artificial Intelligence and Data Science CGPA: 8.54\n"
             "Technical Skills\n"
-            "Languages: Python, Java\n"
+            "Languages: Python, Java, SQL\n"
         )
 
         data = portfolio_core.extract_portfolio_json([resume_text], llm)
 
         self.assertEqual(data["title"], "Artificial Intelligence and Data Science Student")
         self.assertTrue(portfolio_core.is_portfolio_data_complete(data))
+
+    def test_portfolio_readiness_requires_all_compulsory_fields(self):
+        complete_data = {
+            "name": "Alex Example",
+            "location": "Toronto",
+            "email": "alex@example.test",
+            "education": [{"institution": "Example University"}],
+            "projects": [{"name": "Portfolio Builder"}],
+            "skills": ["Python", "Writing", "Teamwork"],
+        }
+
+        self.assertTrue(portfolio_core.is_portfolio_data_complete(complete_data))
+        self.assertEqual(portfolio_core.portfolio_missing_required_fields(complete_data), [])
+
+        two_skills = dict(complete_data)
+        two_skills["skills"] = ["Python", "Writing"]
+        self.assertFalse(portfolio_core.is_portfolio_data_complete(two_skills))
+
+        for field in ("name", "location", "education", "projects", "skills"):
+            incomplete_data = dict(complete_data)
+            incomplete_data[field] = []
+            if field in ("name", "location"):
+                incomplete_data[field] = ""
+            self.assertFalse(
+                portfolio_core.is_portfolio_data_complete(incomplete_data),
+                field,
+            )
+
+        for field in ("email", "phone", "linkedin", "github", "website"):
+            contact_data = dict(complete_data)
+            for contact_field in ("email", "phone", "linkedin", "github", "website"):
+                contact_data.pop(contact_field, None)
+            contact_data[field] = "contact"
+            self.assertTrue(portfolio_core.is_portfolio_data_complete(contact_data), field)
+
+    def test_optional_details_prompt_skips_projects_and_skills_above_thresholds(self):
+        data = {
+            "projects": [{"name": "One"}, {"name": "Two"}],
+            "skills": ["Python", "Writing", "Teamwork", "Design"],
+        }
+
+        prompt = portfolio_core.portfolio_optional_details_prompt(data)
+
+        self.assertIn("experience", prompt)
+        self.assertIn("awards", prompt)
+        self.assertNotIn("another project", prompt)
+        self.assertNotIn("additional skills", prompt)
+
+        duplicate_data = {
+            "projects": [{"name": "One"}, {"name": "one"}],
+            "skills": ["Python", "python", "Writing", "Teamwork"],
+        }
+        duplicate_prompt = portfolio_core.portfolio_optional_details_prompt(duplicate_data)
+        self.assertIn("another project", duplicate_prompt)
+        self.assertIn("additional skills", duplicate_prompt)
 
     def test_resume_text_fills_missing_fields_and_pdf_hyperlinks(self):
         response = SimpleNamespace(

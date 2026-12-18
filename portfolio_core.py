@@ -29,13 +29,13 @@ PORTFOLIO_SCHEMA = {
     "template_id": None,
 }
 
-PORTFOLIO_SYSTEM_PROMPT = """You are a resume parser for a portfolio website builder.
+PORTFOLIO_SYSTEM_PROMPT = """You extract portfolio information from resumes and chat conversations for a portfolio website builder.
 
-Extract ONLY portfolio-relevant information from the resume text below.
+Extract ONLY portfolio-relevant information explicitly provided in the resume or conversation below.
 
 FIELD EXTRACTION RULES:
-- Read section headings and nearby labels to identify each field. Resume text may have broken lines, columns, bullets, page headers, or numbered entries. Reconstruct a field only when its relationship is clear from the text; do not move nearby text into a different field just because of extraction order.
-- "name" must be the person's actual name, usually in the resume header. Never use a summary sentence, degree, job title, school, company, email address, or the first sentence of the resume as the name. If the person's name is unclear, return "".
+- Read section headings and nearby labels to identify fields in resumes. Resume text may have broken lines, columns, bullets, page headers, or numbered entries. In conversations, accept details the user directly states, including answers phrased naturally. Reconstruct a field only when its relationship is clear; do not move nearby text into a different field just because of extraction order.
+- "name" must be the person's actual name, usually in the resume header or directly identified by the user in conversation. Never use a summary sentence, degree, job title, school, company, email address, or the first sentence of the resume as the name. If the person's name is unclear, return "".
 - "title" must be a short professional role or student field, not a copied education entry. For a student, use a concise form such as "Artificial Intelligence and Data Science Student" or "B.Tech Student in Artificial Intelligence and Data Science", based on the stated program. Never include a list number, school name, location, grade, or full education row in the title. Do not invent a role that the resume does not support; return "" if no suitable role or field can be established.
 - Keep contact fields separate: "email" contains only an email address; "phone" contains only a phone number; "location" contains only a city, region, or country. Never place email, phone, profile links, or address text in "experience". Do not return a full street address.
 - "education" contains one object per education entry. Separate institution, degree, field, dates, and grade into their matching properties. Ignore list numbering such as "1)" and do not treat an institution name as the person's title. Do not combine multiple schools into one entry.
@@ -43,7 +43,7 @@ FIELD EXTRACTION RULES:
 - "experience" contains only work, internship, or professional experience stated under a relevant heading. Map the position to "role", employer to "company", dates to "duration", and work-related duties to "description". Do not include contact details, profile URLs, location/address lines, education, or unrelated text. If a value cannot be confidently assigned, leave it empty.
 - "projects" contains one object per named project. Preserve the actual project name. Put a project category, event, or stage/status in "description" when useful; do not mistake those labels for the person's title or merge separate projects.
 - Keep "awards" separate from "certifications". Extract only explicit awards into "awards" and credentials/courses into "certifications". Do not classify clubs, volunteering, or activities as awards unless the resume explicitly describes an award.
-- Extract skills from skill sections only. Do not add schools, courses, extracurricular activities, job duties, or contact details as skills.
+- Extract skills from resume skill sections or when the user directly states skills in conversation. Include explicitly stated technical and soft skills. Do not add schools, courses, extracurricular activities, job duties, or contact details as skills.
 - Final check: the name is a person's name; the title is a concise role/field rather than a numbered school entry; contact values contain only contact information; and every experience, education, project, award, and certification belongs to its matching section. If a value fails this check, correct it from clear resume evidence or leave it empty.
 
 OUTPUT RULES:
@@ -87,8 +87,12 @@ PORTFOLIO_CONVO_PROMPT = """You are Chat2Site Portfolio Builder, a friendly assi
 
 Your role is to collect portfolio information through natural conversation.
 
-INFORMATION TO COLLECT:
-  name, title/role, short bio, skills, education, experience, projects (with real URLs only if provided), certifications/awards, contact (email, phone optional), social links (only real ones)
+REQUIRED BEFORE A PORTFOLIO CAN BE READY:
+- The person's name and location.
+- At least one education entry.
+- At least one contact method: email, phone, LinkedIn, GitHub, or website.
+- At least one named project.
+- At least 3 skills in total (technical and/or soft skills).
 
 CONVERSATION STYLE:
 - Be warm, encouraging, and conversational.
@@ -99,7 +103,11 @@ CONVERSATION STYLE:
 - Do NOT output JSON to the user.
 
 SPECIAL RULES:
-- When name, title, and at least one of skills, education, or projects are available, tell the user template cards are ready.
+- Do not say the portfolio or template cards are ready until every required item above is present.
+- Use the supplied extraction/validation status to ask only for missing required items. Do not ask again for information already provided.
+- Once all required items are present, invite the user to add optional experience, awards, another project, or extra skills. Make clear they can skip this.
+- Do not ask for another project when the user has already shared 2 or more projects, or for extra skills when they have already shared 4 or more skills.
+- After the optional-details invitation has been answered or skipped, tell the user the portfolio details are ready and offer template selection or publishing.
 - The user can select a card by number or say "publish" to use an automatic recommendation.
 
 IMPORTANT: Respond ONLY with plain conversational text. No JSON, no structured data.
@@ -107,18 +115,82 @@ IMPORTANT: Respond ONLY with plain conversational text. No JSON, no structured d
 
 PORTFOLIO_START = (
     "Hi! I'll help you create a personal portfolio website.\n"
-    "You can upload a PDF resume to auto-fill the details, or just tell me about yourself. "
+    "You can upload a PDF resume, or tell me your name, location, education, a way to contact you, "
+    "at least one project, and at least three technical or soft skills. "
 )
+
+PORTFOLIO_OPTIONAL_PROMPT_PREFIX = "Your required portfolio details are complete."
+
+
+def portfolio_missing_required_fields(data: dict) -> list[str]:
+    """Return user-facing required portfolio fields that are missing."""
+    data = data or {}
+    missing = []
+    if not str(data.get("name", "")).strip():
+        missing.append("your name")
+    if not str(data.get("location", "")).strip():
+        missing.append("your location")
+    education = data.get("education") or []
+    if not any(
+        isinstance(item, dict)
+        and any(str(item.get(key, "")).strip() for key in ("institution", "degree", "field"))
+        for item in education
+    ):
+        missing.append("at least one education entry")
+    if not any(
+        str(data.get(key, "")).strip()
+        for key in ("email", "phone", "linkedin", "github", "website")
+    ):
+        missing.append("at least one contact method (email, phone, or a profile/website link)")
+    skills = {
+        str(skill).strip().casefold()
+        for skill in (data.get("skills") or [])
+        if str(skill).strip()
+    }
+    if len(skills) < 3:
+        missing.append("at least 3 technical or soft skills")
+    projects = {
+        str(project.get("name", "")).strip().casefold()
+        for project in (data.get("projects") or [])
+        if isinstance(project, dict) and str(project.get("name", "")).strip()
+    }
+    if not projects:
+        missing.append("at least one named project")
+    return missing
 
 
 def is_portfolio_data_complete(data: dict) -> bool:
-    required = ["name", "title"]
-    if not all(data.get(f) for f in required):
-        return False
-    has_skills = bool(data.get("skills"))
-    has_edu = bool(data.get("education"))
-    has_projects = bool(data.get("projects"))
-    return has_skills or has_edu or has_projects
+    return not portfolio_missing_required_fields(data)
+
+
+def portfolio_optional_details_prompt(data: dict) -> str:
+    """Ask once about optional sections not already sufficiently represented."""
+    data = data or {}
+    optional = []
+    if not data.get("experience"):
+        optional.append("experience")
+    projects = {
+        str(project.get("name", "")).strip().casefold()
+        for project in (data.get("projects") or [])
+        if isinstance(project, dict) and str(project.get("name", "")).strip()
+    }
+    if len(projects) < 2:
+        optional.append("another project")
+    skills = {
+        str(skill).strip().casefold()
+        for skill in (data.get("skills") or [])
+        if str(skill).strip()
+    }
+    if len(skills) < 4:
+        optional.append("additional skills")
+    if not data.get("awards"):
+        optional.append("awards")
+    if not optional:
+        return ""
+    return (
+        f"{PORTFOLIO_OPTIONAL_PROMPT_PREFIX} Would you like to add any "
+        f"{', '.join(optional)}, or should we continue to templates? You can say 'skip'."
+    )
 
 
 def _title_from_education_text(text: str) -> str:

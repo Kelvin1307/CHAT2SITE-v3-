@@ -17,6 +17,83 @@ class SessionState(dict):
 
 
 class ProjectChatStateTests(unittest.TestCase):
+    def test_portfolio_requests_optional_details_once_after_required_validation(self):
+        complete_data = {
+            "name": "Alex Example",
+            "location": "Toronto",
+            "email": "alex@example.test",
+            "education": [{"institution": "Example University"}],
+            "projects": [{"name": "Portfolio Builder"}],
+            "skills": ["Python", "Writing", "Teamwork"],
+        }
+        state = SessionState({
+            "project_type": "student_portfolio",
+            "portfolio_data": complete_data,
+            "conversation": [{"role": "user", "content": "Here are my details"}],
+            "chat_history": [],
+            "selected_template_id": None,
+            "template_selection_pending": False,
+            "active_project": None,
+            "llm": object(),
+        })
+
+        with (
+            patch.object(streamlit_app.st, "session_state", state),
+            patch.object(
+                streamlit_app.portfolio,
+                "extract_portfolio_json",
+                return_value=complete_data,
+            ),
+        ):
+            optional_message = streamlit_app.run_bot_reply()
+            state["conversation"].append(
+                {"role": "assistant", "content": optional_message}
+            )
+            ready_message = streamlit_app.run_bot_reply()
+
+        self.assertIn("Your required portfolio details are complete.", optional_message)
+        self.assertIn("another project", optional_message)
+        self.assertIn("additional skills", optional_message)
+        self.assertIn("portfolio details are ready", ready_message)
+        self.assertTrue(state["template_selection_pending"])
+
+    def test_portfolio_publish_waits_for_optional_details_invitation(self):
+        complete_data = {
+            "name": "Alex Example",
+            "location": "Toronto",
+            "email": "alex@example.test",
+            "education": [{"institution": "Example University"}],
+            "projects": [{"name": "Portfolio Builder"}],
+            "skills": ["Python", "Writing", "Teamwork"],
+        }
+        state = SessionState({
+            "project_type": "student_portfolio",
+            "portfolio_data": complete_data,
+            "conversation": [],
+            "chat_history": [],
+            "selected_template_id": None,
+            "template_selection_pending": False,
+            "active_project": None,
+            "llm": object(),
+        })
+
+        with (
+            patch.object(streamlit_app.st, "session_state", state),
+            patch.object(
+                streamlit_app.portfolio,
+                "extract_portfolio_json",
+                return_value=complete_data,
+            ),
+            patch.object(streamlit_app, "run_publish") as run_publish,
+        ):
+            streamlit_app.handle_user_input("publish")
+
+        run_publish.assert_not_called()
+        self.assertIn(
+            streamlit_app.portfolio.PORTFOLIO_OPTIONAL_PROMPT_PREFIX,
+            state["chat_history"][-1][1],
+        )
+
     def test_completed_payment_chat_message_contains_live_portfolio_link(self):
         message = streamlit_app._completed_portfolio_payment_message({
             "deployment": {
