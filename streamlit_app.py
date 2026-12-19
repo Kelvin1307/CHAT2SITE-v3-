@@ -499,6 +499,76 @@ def _portfolio_optional_details_were_offered() -> bool:
     )
 
 
+def _fallback_chat_question(missing_fields: list[str], project_type: str) -> str:
+    if project_type == "student_portfolio":
+        questions = {
+            "your name": "your name",
+            "your location": "your city or location",
+            "at least one education entry": (
+                "your education details, such as your degree, field of study, "
+                "institution, and graduation year"
+            ),
+            "at least one contact method (email, phone, or a profile/website link)": (
+                "a contact method, such as your email, phone number, or a profile link"
+            ),
+            "at least 3 technical or soft skills": "at least three of your skills",
+            "at least one named project": "one project you've worked on",
+        }
+        detail = questions.get(missing_fields[0], missing_fields[0]) if missing_fields else None
+        if detail:
+            return f"Thanks for sharing that! Could you also tell me {detail}?"
+        return "Your portfolio details are ready. Choose a template card below, or say 'publish'."
+
+    questions = {
+        "business_name": "What is the name of your business?",
+        "business_type": "What kind of business do you run?",
+        "services": "What products or services does your business offer?",
+        "city": "Which city is your business based in?",
+        "contact": "What email address or phone number should customers use to contact you?",
+    }
+    detail = questions.get(missing_fields[0], missing_fields[0]) if missing_fields else None
+    if detail:
+        return detail
+    return "Your business details are ready. Choose a template card below, or say 'publish'."
+
+
+def _invoke_chat_reply(messages: list[dict], fallback_reply: str) -> str:
+    try:
+        response = st.session_state.llm.invoke(messages)
+    except Exception as exc:
+        error = str(exc).casefold()
+        if "tool_use_failed" not in error and "tool choice is none" not in error:
+            raise
+        _set(
+            "last_error",
+            "The AI provider returned an unsupported tool-style reply. "
+            "A follow-up question was shown instead.",
+        )
+        return fallback_reply
+
+    if getattr(response, "tool_calls", None):
+        _set(
+            "last_error",
+            "The AI provider returned an unsupported tool-style reply. "
+            "A follow-up question was shown instead.",
+        )
+        return fallback_reply
+
+    content = response.content
+    if isinstance(content, list):
+        content = "\n".join(
+            block["text"]
+            for block in content
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+        )
+    if not isinstance(content, str) or not content.strip():
+        _set("last_error", "The AI provider returned an empty chat reply. A follow-up question was shown instead.")
+        return fallback_reply
+    return content.strip()
+
+
 def run_bot_reply() -> str:
     ptype = _s("project_type", "business")
 
@@ -545,8 +615,8 @@ def run_bot_reply() -> str:
             },
             *st.session_state.conversation[-18:],
         ]
-        response = st.session_state.llm.invoke(messages)
-        return response.content
+        fallback_reply = _fallback_chat_question(missing_fields, ptype)
+        return _invoke_chat_reply(messages, fallback_reply)
 
     else:
         # Business bot (original logic)
@@ -600,8 +670,19 @@ def run_bot_reply() -> str:
             *extra_system,
             *st.session_state.conversation[-18:],
         ]
-        response = st.session_state.llm.invoke(messages)
-        return response.content
+        missing_fields = []
+        if not website_data.get("business_name"):
+            missing_fields.append("business_name")
+        if not website_data.get("business_type"):
+            missing_fields.append("business_type")
+        if not website_data.get("services"):
+            missing_fields.append("services")
+        if not website_data.get("city"):
+            missing_fields.append("city")
+        if not website_data.get("phone") and not website_data.get("email"):
+            missing_fields.append("contact")
+        fallback_reply = _fallback_chat_question(missing_fields, ptype)
+        return _invoke_chat_reply(messages, fallback_reply)
 
 
 def run_publish() -> None:
@@ -1371,10 +1452,14 @@ def _render_first_free_portfolio_notice() -> None:
         }}
         .st-key-first_free_portfolio_notice {{
             animation: free-project-notice-fade {remaining:.2f}s ease-out forwards;
-            background: linear-gradient(100deg, #fff7cc, #ffe2ee, #e1f4ff);
+            background: #d32f2f;
+            color: #ffeb3b;
             border: 1px solid #f3c969;
             border-radius: 0.6rem;
             padding: 0.25rem 0.75rem;
+        }}
+        .st-key-first_free_portfolio_notice [data-testid="stMarkdownContainer"] p {{
+            color: #ffeb3b;
         }}
         </style>
         """,
@@ -1675,6 +1760,33 @@ def screen_chat():
 
     st.divider()
     pending_payment = _get_pending_portfolio_payment(proj)
+    # Resume uploads are available only to signed-in users.
+    if _is_authenticated() and not _s("resume_processed"):
+        with st.expander("Upload files", expanded=not _s("resume_processed")):
+            st.markdown("**Resume (PDF)** - for student portfolio")
+            resume_file = st.file_uploader(
+                "Upload PDF resume",
+                type=["pdf"],
+                key="resume_uploader",
+                label_visibility="collapsed",
+                help="Upload your PDF resume to auto-fill your portfolio details.",
+            )
+            if resume_file:
+                if _s("resume_processed"):
+                    st.success("Resume already processed.")
+                elif st.button("Process Resume", key="btn_process_resume"):
+                    _handle_resume_upload(resume_file)
+                    st.rerun()
+    elif _s("resume_processed"):
+        st.info("A resume has already been uploaded for this project.")
+
+    with st.form(key="chat_form", clear_on_submit=True):
+        user_input = st.text_input("Your message", value="", key="user_input_field")
+        submit = st.form_submit_button("Send")
+        if submit and user_input:
+            handle_user_input(user_input)
+            st.rerun()
+
     with st.container(height=420, border=True):
         for index in reversed(range(len(st.session_state.chat_history))):
             role, text = st.session_state.chat_history[index]
@@ -1738,33 +1850,6 @@ def screen_chat():
                             st.rerun()
                     except Exception as exc:
                         st.error(f"Could not verify the payment: {exc}")
-
-    with st.form(key="chat_form", clear_on_submit=True):
-        user_input = st.text_input("Your message", value="", key="user_input_field")
-        submit = st.form_submit_button("Send")
-        if submit and user_input:
-            handle_user_input(user_input)
-            st.rerun()
-
-    # Resume uploads are available only to signed-in users.
-    if _is_authenticated() and not _s("resume_processed"):
-        with st.expander("Upload files", expanded=not _s("resume_processed")):
-            st.markdown("**Resume (PDF)** - for student portfolio")
-            resume_file = st.file_uploader(
-                "Upload PDF resume",
-                type=["pdf"],
-                key="resume_uploader",
-                label_visibility="collapsed",
-                help="Upload your PDF resume to auto-fill your portfolio details.",
-            )
-            if resume_file:
-                if _s("resume_processed"):
-                    st.success("Resume already processed.")
-                elif st.button("Process Resume", key="btn_process_resume"):
-                    _handle_resume_upload(resume_file)
-                    st.rerun()
-    elif _s("resume_processed"):
-        st.info("A resume has already been uploaded for this project.")
 
     # Template cards (shown when pending)
     if _s("template_selection_pending"):
